@@ -184,9 +184,11 @@ def refresh_routes(state, routes_file):
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(cache, f)
                 log.info("Cập nhật danh sách tuyến bus: %d tuyến", len(state["routes"]))
-        except Exception as e:
-            log.warning("Không cập nhật được danh sách tuyến: %r", e)
-        time.sleep(6 * 3600)
+            wait = 6 * 3600
+        except Exception as e:  # mạng chập chờn: thử lại sớm, đừng chờ 6 giờ
+            log.warning("Không cập nhật được danh sách tuyến, thử lại sau 10 phút: %r", e)
+            wait = 600
+        time.sleep(wait)
 
 
 def run(args):
