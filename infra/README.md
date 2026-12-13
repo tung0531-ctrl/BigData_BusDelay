@@ -48,6 +48,23 @@ sh infra/k8s/kafka-topics.sh        # tạo vehicle_positions, trip_updates, dea
 - Gửi 100 tin, xóa pod `kafka-0` (đang là controller leader), gửi thêm 100 tin trong lúc nó khởi động lại: nhận đủ 200/200; leader chuyển sang node 1; `kafka-0` lên lại và đồng bộ đủ (ISR 0,1,2).
 - RAM 3 broker lúc rảnh: ~400–550 MiB mỗi pod, tổng ~1,4 GB.
 
+## MinIO (kho file S3, image Chainguard)
+
+MinIO bản cộng đồng đã ngừng phát hành image từ 10/2025 và không còn được bảo trì, nên dùng image miễn phí của Chainguard (`cgr.dev/chainguard/minio`), ghim theo digest. Image này không có shell.
+
+```sh
+sh infra/k8s/secrets.sh                 # tạo Secret minio-root từ infra/secrets.local.env (chỉ có trên máy)
+kubectl apply -f infra/k8s/minio.yaml
+sh infra/k8s/minio-buckets.sh           # raw, gtfs, history, weather, checkpoints
+sh infra/k8s/mc.sh ls m                 # chạy lệnh mc bất kỳ trong cụm (alias m = MinIO)
+```
+
+- Trong cụm: S3 API `http://minio.busdelay.svc:9000`.
+- Giao diện web từ Windows: chạy `wsl -d Ubuntu-24.04 -u root -- kubectl -n busdelay port-forward svc/minio 9001:9001`, mở http://localhost:9001, đăng nhập bằng tài khoản trong `infra/secrets.local.env`.
+- `infra/secrets.local.env` không có trong repo. Máy mới thì tự tạo file với `MINIO_ROOT_USER=...` và `MINIO_ROOT_PASSWORD=...`.
+
+Đã thử (13/12/2026): ghi một file, xóa pod MinIO, đọc lại được sau khi pod lên lại; mở được giao diện web từ Windows. RAM lúc rảnh ~56 MiB.
+
 ## Dùng hằng ngày
 
 WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`.

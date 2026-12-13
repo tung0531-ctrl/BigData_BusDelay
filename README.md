@@ -11,7 +11,8 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | Bộ thu dữ liệu (`collector/`) | Xong, đang chạy |
 | Cụm k3s trong WSL2 (`infra/`) | Xong, đang chạy |
 | Kafka 3 node KRaft (`infra/k8s/`) | Xong, đã thử chịu lỗi |
-| Kafka Connect, Spark, TimescaleDB, MinIO, Airflow, Grafana | Chưa làm |
+| MinIO (`infra/k8s/`) | Xong, đã thử lưu bền |
+| Kafka Connect, Spark, TimescaleDB, Airflow, Grafana | Chưa làm |
 
 ## Bộ thu dữ liệu
 

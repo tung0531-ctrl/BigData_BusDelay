@@ -1,0 +1,55 @@
+# MinIO (kho file lâu dài, S3) bằng image Chainguard: MinIO bản cộng đồng đã ngừng phát hành image từ 10/2025.
+# Ghim theo digest; cập nhật: crictl pull cgr.dev/chainguard/minio:latest rồi lấy digest mới.
+# Mật khẩu lấy từ Secret minio-root (tạo bằng infra/k8s/secrets.sh).
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio                   # S3 API: http://minio.busdelay.svc:9000, giao diện web: cổng 9001
+  namespace: busdelay
+spec:
+  selector: {app: minio}
+  ports:
+  - {name: api, port: 9000}
+  - {name: console, port: 9001}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: minio
+  namespace: busdelay
+spec:
+  serviceName: minio
+  replicas: 1
+  selector:
+    matchLabels: {app: minio}
+  template:
+    metadata:
+      labels: {app: minio}
+    spec:
+      containers:
+      - name: minio
+        image: cgr.dev/chainguard/minio@sha256:8f5871e8b468f4495c6c25abd7823e8b41dd8e74eb3c6befc0447a22bcb24ad5
+        args: [server, /data, --console-address, ":9001"]
+        envFrom:
+        - secretRef: {name: minio-root}
+        ports:
+        - {name: api, containerPort: 9000}
+        - {name: console, containerPort: 9001}
+        readinessProbe:
+          httpGet: {path: /minio/health/ready, port: 9000}
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: {path: /minio/health/live, port: 9000}
+          initialDelaySeconds: 20
+          periodSeconds: 20
+        resources:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {memory: 768Mi}
+        volumeMounts:
+        - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: local-path
+      resources: {requests: {storage: 50Gi}}
