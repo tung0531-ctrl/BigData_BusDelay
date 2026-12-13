@@ -157,13 +157,37 @@ sh infra/grafana/deploy.sh              # nạp nguồn dữ liệu + dashboard,
 
 Đã thử (13/12/2026): mở bằng trình duyệt, cả 12 panel có dữ liệu; RAM ~250–310 MiB lúc rảnh.
 
+## Airflow 3.4.1 (Helm chart chính thức 1.22.0, KubernetesExecutor)
+
+```sh
+sh infra/airflow/install.sh             # cài/cập nhật (cần helm trong WSL: xem infra/README đầu file)
+```
+
+- Metadata trong database `airflow` của TimescaleDB (TimescaleDB đã tăng `max_connections` lên 60). Không Redis, PgBouncer, statsd, triggerer.
+- **DAG** là thư mục [../airflow/dags/](../airflow/dags/) trong repo, gắn vào pod qua `/mnt/d` (ổ `airflow-dags`): sửa trên Windows là Airflow thấy ngay.
+- Mỗi tác vụ chạy trong một pod riêng; tác vụ Spark tạo pod driver giống `spark/submit.sh` (cần `sh spark/deploy.sh` khi đổi code Spark).
+- Tài khoản giao diện: `admin`, mật khẩu `AIRFLOW_ADMIN_PASSWORD` trong `infra/secrets.local.env`. Mở: `wsl -d Ubuntu-24.04 -u root -- kubectl -n busdelay port-forward svc/airflow-api-server 8080:8080`, rồi http://localhost:8080.
+- Chỉ bật trong phiên batch (`session.ps1 batch`).
+
+| DAG | Lịch | Việc |
+|---|---|---|
+| `gtfs_daily` | hằng ngày | nạp phiên bản GTFS mới (`gtfs_load.py`; đã có thì bỏ qua) |
+| `weather_hourly` | hằng giờ | thời tiết Boston 2 ngày gần nhất từ Open-Meteo → MinIO `weather/hourly/date=…/` (không lưu giờ chưa tới) |
+| `tu_full_daily` | hằng ngày | `mc mirror` bản TripUpdates đầy đủ từ `D:\bus_data` → MinIO `raw/trip_updates_full/` |
+| `history_monthly` | hằng tháng | thời tiết lịch sử từ 2025, lịch sử bus MBTA 2025 và 2026 (`history_load.py`, chỉ tải lại khi MBTA đổi file), rồi gọi `analysis_weekly` |
+| `analysis_weekly` | hằng tuần | `history_analysis.py` → bảng `report_*` (Grafana: dashboard báo cáo định kỳ) |
+
+Không bật catchup: mỗi lần chạy tự bù phần bị lỡ (thời tiết lấy 2 ngày, chép TripUpdates đồng bộ cả thư mục, GTFS/lịch sử lấy bản mới nhất).
+
+Sự cố đã gặp khi cài (13/12): chart đòi ổ log ReadWriteMany (local-path không có) → dùng ổ `airflow-logs-rwo` tự tạo; job tạo bảng metadata chạy dạng Helm hook chờ lẫn nhau với `helm --wait` → tắt `useHelmHooks`; Helm cần `KUBECONFIG=/etc/rancher/k3s/k3s.yaml`.
+
 ## Dùng hằng ngày: bật/tắt theo phiên
 
 Trên Windows, từ thư mục repo:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 realtime   # Kafka, Connect, forwarder, Spark Streaming, MinIO, TimescaleDB
-powershell -ExecutionPolicy Bypass -File infra\session.ps1 batch      # tắt Kafka/Connect/forwarder, giữ MinIO, TimescaleDB
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 batch      # tắt Kafka/Connect/forwarder/Spark Streaming; bật Airflow, MinIO, TimescaleDB, Grafana
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 test       # như realtime (phát lại nhanh làm riêng)
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 off        # tắt hẳn WSL2, trả RAM cho Windows
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 status     # không làm WSL2 bật lên

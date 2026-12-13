@@ -47,6 +47,8 @@ spec:
       containers:
       - name: timescaledb
         image: timescale/timescaledb:2.32.3-pg17
+        # timescaledb-tune đặt max_connections=25 (theo 1 GiB RAM), không đủ khi có Airflow; tham số dòng lệnh ghi đè file cấu hình
+        args: [-c, max_connections=60]
         env:
         - name: POSTGRES_PASSWORD
           valueFrom: {secretKeyRef: {name: timescaledb, key: POSTGRES_PASSWORD}}

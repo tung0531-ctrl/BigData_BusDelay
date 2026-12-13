@@ -1,0 +1,53 @@
+# Cấu hình Helm chart Airflow (apache-airflow/airflow 1.22.0) cho dự án. Cài/cập nhật: sh infra/airflow/install.sh
+# Theo ghi chú triển khai: KubernetesExecutor (mỗi tác vụ một pod, xong thì tắt), metadata trong TimescaleDB
+# (database airflow), không Redis/PgBouncer/statsd/triggerer để tiết kiệm RAM.
+airflowVersion: "3.4.1"
+defaultAirflowTag: "3.4.1-python3.12"
+images:
+  airflow: {repository: apache/airflow, tag: "3.4.1-python3.12", pullPolicy: IfNotPresent}
+
+executor: KubernetesExecutor
+
+postgresql: {enabled: false}
+redis: {enabled: false}
+statsd: {enabled: false}
+pgbouncer: {enabled: false}
+triggerer: {enabled: false}        # không dùng tác vụ hoãn (deferrable)
+dagProcessor: {enabled: true}
+
+data:
+  metadataSecretName: airflow-metadata
+fernetKeySecretName: airflow-fernet
+apiSecretKeySecretName: airflow-api-secret
+jwtSecretName: airflow-jwt
+
+dags:
+  persistence: {enabled: true, existingClaim: airflow-dags}
+logs:
+  persistence: {enabled: true, existingClaim: airflow-logs-rwo}
+
+# Tài khoản MinIO cho mọi pod Airflow (tác vụ nạp thời tiết ghi vào MinIO)
+secret:
+  - {envName: MINIO_ROOT_USER, secretName: minio-root, secretKey: MINIO_ROOT_USER}
+  - {envName: MINIO_ROOT_PASSWORD, secretName: minio-root, secretKey: MINIO_ROOT_PASSWORD}
+
+config:
+  core: {load_examples: "False", default_timezone: "UTC"}
+  kubernetes_executor: {namespace: busdelay, delete_worker_pods: "True"}
+  database: {sql_alchemy_pool_size: "3", sql_alchemy_max_overflow: "5"}   # TimescaleDB tối đa 60 kết nối
+
+scheduler:
+  resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 1Gi}}
+apiServer:
+  resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 1Gi}}
+dagProcessor:
+  resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 768Mi}}
+workers:
+  resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 1Gi}}
+
+# Không chạy hai job này dưới dạng Helm hook: với `helm --wait`, hook chỉ chạy sau khi các pod sẵn sàng, mà các pod
+# lại chờ job tạo bảng metadata xong -> chờ nhau mãi (đã gặp 13/12).
+migrateDatabaseJob: {useHelmHooks: false}
+createUserJob:
+  useHelmHooks: false
+  defaultUser: {username: admin}   # mật khẩu truyền lúc cài từ infra/secrets.local.env, không để mặc định "admin"

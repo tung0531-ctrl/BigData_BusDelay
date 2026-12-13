@@ -18,7 +18,8 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | Lịch chạy GTFS → MinIO, bảng TimescaleDB (`spark/`, `infra/sql/`) | Xong |
 | Spark Streaming tính độ trễ → TimescaleDB (`spark/`) | Xong, đang chạy |
 | Grafana: dashboard thời gian thực, phát lại hành trình (`infra/grafana/`) | Xong |
-| Airflow, Spark Batch phân tích lịch sử, cảnh báo | Chưa làm |
+| Airflow (5 DAG), Spark Batch phân tích lịch sử (`airflow/`, `spark/`) | Xong |
+| Cảnh báo | Chưa làm (chờ chốt ngưỡng) |
 
 ## Bộ thu dữ liệu
 

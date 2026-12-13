@@ -167,8 +167,57 @@ from route_delay_1m where route_id = '$route' and $__timeFilter(bucket) order by
           fieldConfig={"defaults": {"custom": {"lineWidth": 1}}, "overrides": []}),
 ], "now-1h", "", [route_variable()])
 
+# ---------- Dashboard 3: báo cáo định kỳ (bảng report_* do Spark Batch ghi; dữ liệu lịch sử MBTA 2025–2026) ----------
+def bars(pid, title, x, y, w, h, sql, xfield, unit="percent", desc=""):
+    return panel(pid, "barchart", title, x, y, w, h, sql, desc=desc,
+                 fieldConfig={"defaults": {"unit": unit, "custom": {"fillOpacity": 80}}, "overrides": []},
+                 options={"xField": xfield, "orientation": "auto", "showValue": "never", "barWidth": 0.8,
+                          "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"}})
+
+
+def table(pid, title, x, y, w, h, sql, desc=""):
+    return panel(pid, "table", title, x, y, w, h, sql, desc=desc, options={"showHeader": True},
+                 fieldConfig={"defaults": {}, "overrides": []})
+
+
+reports = dashboard("busdelay-reports", "Xe buýt MBTA – báo cáo định kỳ", [
+    bars(1, "Tỷ lệ điểm đo trễ trên 5 phút theo giờ trong ngày", 0, 0, 12, 9, """
+select lpad(hour::text, 2, '0') || 'h' as "Giờ",
+       max(late_rate_pct) filter (where day_type = 'ngày thường') as "Ngày thường",
+       max(late_rate_pct) filter (where day_type = 'cuối tuần') as "Cuối tuần"
+from report_hour group by hour order by hour""", "Giờ",
+         desc="Theo giờ theo lịch (giờ Boston). Chỉ các điểm đo theo lịch (standard_type = Schedule)."),
+    bars(2, "Xu hướng theo tháng: tỷ lệ trễ trên 5 phút", 12, 0, 12, 9, """
+select to_char(month, 'YYYY-MM') as "Tháng", late_rate_pct as "Tỷ lệ trễ" from report_month order by month""", "Tháng"),
+    table(3, "20 tuyến có tỷ lệ trễ cao nhất", 0, 9, 8, 11, """
+select route_id as "Tuyến", late_rate_pct as "% trễ", median_delay_min as "Trung vị (phút)",
+       p90_delay_min as "P90 (phút)", n as "Số điểm đo"
+from report_route order by late_rate_pct desc limit 20"""),
+    table(4, "Điểm nghẽn: mốc thời gian hay trễ nhất", 8, 9, 8, 11, """
+select route_id as "Tuyến", time_point_id as "Mốc", stop_id as "Trạm", late_rate_pct as "% trễ",
+       p90_delay_min as "P90 (phút)", n as "Số điểm đo"
+from report_stop order by late_rate_pct desc limit 30""",
+          desc="Mốc thời gian (time point) có ít nhất 500 điểm đo."),
+    table(5, "Dồn xe: tuyến hay bị dồn nhất", 16, 9, 8, 11, """
+select route_id as "Tuyến", bunching_rate_pct as "% lượt dồn xe", median_headway_ratio as "Giãn cách thực/lịch (trung vị)",
+       n as "Số điểm đo"
+from report_bunching order by bunching_rate_pct desc limit 20""",
+          desc="Dồn xe: giãn cách thực tế dưới 25% giãn cách theo lịch (tuyến chạy theo giãn cách, standard_type = Headway)."),
+    bars(6, "Thời tiết: tỷ lệ trễ trên 5 phút", 0, 20, 8, 9, """
+select weather as "Thời tiết", late_rate_pct as "Tỷ lệ trễ" from report_weather order by late_rate_pct""", "Thời tiết",
+         desc="Tuyết: snowfall > 0; mưa: lượng mưa ≥ 0,5 mm/giờ; còn lại khô ráo. Chỉ là mối liên quan, không chứng minh "
+              "thời tiết là nguyên nhân (giờ cao điểm, mùa… cũng ảnh hưởng)."),
+    bars(7, "Thời tiết theo giờ (ngày thường): tỷ lệ trễ trên 5 phút", 8, 20, 16, 9, """
+select lpad(hour::text, 2, '0') || 'h' as "Giờ",
+       max(late_rate_pct) filter (where weather = 'khô ráo') as "Khô ráo",
+       max(late_rate_pct) filter (where weather = 'mưa') as "Mưa",
+       max(late_rate_pct) filter (where weather = 'tuyết') as "Tuyết"
+from report_weather_hour where day_type = 'ngày thường' group by hour order by hour""", "Giờ",
+         desc="So sánh trong cùng khung giờ để bớt lẫn ảnh hưởng của giờ cao điểm. Ô trống: dưới 200 điểm đo."),
+], "now-7d", "")
+
 os.makedirs(OUT, exist_ok=True)
-for name, d in (("realtime", realtime), ("replay", replay)):
+for name, d in (("realtime", realtime), ("replay", replay), ("reports", reports)):
     with open(os.path.join(OUT, name + ".json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
     print("đã ghi", name + ".json", len(d["panels"]), "panel")

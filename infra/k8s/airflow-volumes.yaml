@@ -1,0 +1,31 @@
+# Ổ dùng cho Airflow. Thư mục DAG của Airflow = thư mục airflow/dags trong repo trên ổ D (đi qua /mnt/d của WSL).
+# Sửa DAG trên Windows là Airflow thấy ngay, không cần đẩy lên GitHub hay đóng gói image.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: airflow-dags}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: busdelay, name: airflow-dags}
+  hostPath: {path: /mnt/d/Document_from_C/2026.1/BigData/BigData_BusDelay/airflow/dags, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: airflow-dags, namespace: busdelay}
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: airflow-dags
+  resources: {requests: {storage: 1Gi}}
+---
+# Ổ log của Airflow. Chart mặc định đòi ReadWriteMany, nhưng local-path của k3s chỉ có ReadWriteOnce;
+# cụm chỉ có một node nên mọi pod vẫn gắn chung được ổ ReadWriteOnce này.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: airflow-logs-rwo, namespace: busdelay}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 2Gi}}

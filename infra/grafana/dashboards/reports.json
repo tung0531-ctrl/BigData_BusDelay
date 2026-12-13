@@ -1,0 +1,327 @@
+{
+ "uid": "busdelay-reports",
+ "title": "Xe buýt MBTA – báo cáo định kỳ",
+ "tags": [
+  "busdelay"
+ ],
+ "timezone": "browser",
+ "editable": true,
+ "schemaVersion": 41,
+ "refresh": "",
+ "time": {
+  "from": "now-7d",
+  "to": "now"
+ },
+ "templating": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "barchart",
+   "title": "Tỷ lệ điểm đo trễ trên 5 phút theo giờ trong ngày",
+   "description": "Theo giờ theo lịch (giờ Boston). Chỉ các điểm đo theo lịch (standard_type = Schedule).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select lpad(hour::text, 2, '0') || 'h' as \"Giờ\",\n       max(late_rate_pct) filter (where day_type = 'ngày thường') as \"Ngày thường\",\n       max(late_rate_pct) filter (where day_type = 'cuối tuần') as \"Cuối tuần\"\nfrom report_hour group by hour order by hour"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "fillOpacity": 80
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "Giờ",
+    "orientation": "auto",
+    "showValue": "never",
+    "barWidth": 0.8,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "type": "barchart",
+   "title": "Xu hướng theo tháng: tỷ lệ trễ trên 5 phút",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select to_char(month, 'YYYY-MM') as \"Tháng\", late_rate_pct as \"Tỷ lệ trễ\" from report_month order by month"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "fillOpacity": 80
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "Tháng",
+    "orientation": "auto",
+    "showValue": "never",
+    "barWidth": 0.8,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   }
+  },
+  {
+   "id": 3,
+   "type": "table",
+   "title": "20 tuyến có tỷ lệ trễ cao nhất",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 8,
+    "h": 11
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select route_id as \"Tuyến\", late_rate_pct as \"% trễ\", median_delay_min as \"Trung vị (phút)\",\n       p90_delay_min as \"P90 (phút)\", n as \"Số điểm đo\"\nfrom report_route order by late_rate_pct desc limit 20"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "id": 4,
+   "type": "table",
+   "title": "Điểm nghẽn: mốc thời gian hay trễ nhất",
+   "description": "Mốc thời gian (time point) có ít nhất 500 điểm đo.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 9,
+    "w": 8,
+    "h": 11
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select route_id as \"Tuyến\", time_point_id as \"Mốc\", stop_id as \"Trạm\", late_rate_pct as \"% trễ\",\n       p90_delay_min as \"P90 (phút)\", n as \"Số điểm đo\"\nfrom report_stop order by late_rate_pct desc limit 30"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "id": 5,
+   "type": "table",
+   "title": "Dồn xe: tuyến hay bị dồn nhất",
+   "description": "Dồn xe: giãn cách thực tế dưới 25% giãn cách theo lịch (tuyến chạy theo giãn cách, standard_type = Headway).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 9,
+    "w": 8,
+    "h": 11
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select route_id as \"Tuyến\", bunching_rate_pct as \"% lượt dồn xe\", median_headway_ratio as \"Giãn cách thực/lịch (trung vị)\",\n       n as \"Số điểm đo\"\nfrom report_bunching order by bunching_rate_pct desc limit 20"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "id": 6,
+   "type": "barchart",
+   "title": "Thời tiết: tỷ lệ trễ trên 5 phút",
+   "description": "Tuyết: snowfall > 0; mưa: lượng mưa ≥ 0,5 mm/giờ; còn lại khô ráo. Chỉ là mối liên quan, không chứng minh thời tiết là nguyên nhân (giờ cao điểm, mùa… cũng ảnh hưởng).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 8,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select weather as \"Thời tiết\", late_rate_pct as \"Tỷ lệ trễ\" from report_weather order by late_rate_pct"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "fillOpacity": 80
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "Thời tiết",
+    "orientation": "auto",
+    "showValue": "never",
+    "barWidth": 0.8,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "barchart",
+   "title": "Thời tiết theo giờ (ngày thường): tỷ lệ trễ trên 5 phút",
+   "description": "So sánh trong cùng khung giờ để bớt lẫn ảnh hưởng của giờ cao điểm. Ô trống: dưới 200 điểm đo.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 20,
+    "w": 16,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select lpad(hour::text, 2, '0') || 'h' as \"Giờ\",\n       max(late_rate_pct) filter (where weather = 'khô ráo') as \"Khô ráo\",\n       max(late_rate_pct) filter (where weather = 'mưa') as \"Mưa\",\n       max(late_rate_pct) filter (where weather = 'tuyết') as \"Tuyết\"\nfrom report_weather_hour where day_type = 'ngày thường' group by hour order by hour"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "fillOpacity": 80
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "xField": "Giờ",
+    "orientation": "auto",
+    "showValue": "never",
+    "barWidth": 0.8,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    }
+   }
+  }
+ ],
+ "annotations": {
+  "list": []
+ }
+}
