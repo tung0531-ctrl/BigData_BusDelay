@@ -1,0 +1,5 @@
+# Giới hạn tài nguyên WSL2 cho dự án BigData_BusDelay (xem GHI_CHU_TRIEN_KHAI.md, mục 4)
+[wsl2]
+memory=10GB
+swap=8GB
+swapFile=D:\\WSL\\swap.vhdx
