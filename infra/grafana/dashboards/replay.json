@@ -1,0 +1,204 @@
+{
+ "uid": "busdelay-replay",
+ "title": "Xe buýt MBTA – phát lại hành trình",
+ "tags": [
+  "busdelay"
+ ],
+ "timezone": "browser",
+ "editable": true,
+ "schemaVersion": 41,
+ "refresh": "",
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "route",
+    "label": "Tuyến",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "timescaledb"
+    },
+    "refresh": 2,
+    "sort": 3,
+    "query": "select distinct route_id from route_delay_1m where bucket > now() - interval '7 days' order by 1",
+    "definition": "tuyến có dữ liệu trong 7 ngày",
+    "current": {
+     "text": "1",
+     "value": "1"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "geomap",
+   "title": "Vệt đường đi tuyến $route (màu nhạt → đậm theo thời gian)",
+   "description": "Mọi vị trí của các xe chạy tuyến đã chọn trong khoảng thời gian đang chọn. Kéo thanh thời gian (góc trên bên phải, hoặc kéo chọn trên biểu đồ bên dưới) để xem từng đoạn. Dữ liệu chi tiết giữ 4 tuần.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 15,
+    "h": 18
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", ts as \"Thời điểm\",\n       extract(epoch from ts) as \"Thời gian\"\nfrom vehicle_position where route_id = '$route' and $__timeFilter(ts)\norder by ts limit 50000"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Thời gian"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "continuous-BlPu"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "view": {
+     "id": "coords",
+     "lat": 42.34,
+     "lon": -71.08,
+     "zoom": 11,
+     "allLayers": true
+    },
+    "controls": {
+     "showZoom": true,
+     "mouseWheelZoom": true,
+     "showScale": true
+    },
+    "basemap": {
+     "type": "default",
+     "name": "Nền bản đồ"
+    },
+    "layers": [
+     {
+      "type": "markers",
+      "name": "Vệt đường đi",
+      "tooltip": true,
+      "location": {
+       "mode": "coords",
+       "latitude": "latitude",
+       "longitude": "longitude"
+      },
+      "config": {
+       "showLegend": false,
+       "style": {
+        "size": {
+         "fixed": 4
+        },
+        "opacity": 0.8,
+        "color": {
+         "field": "Thời gian",
+         "fixed": "blue"
+        }
+       }
+      }
+     }
+    ],
+    "tooltip": {
+     "mode": "details"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "type": "table",
+   "title": "Chuyến trễ trong khoảng đã chọn",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 15,
+    "y": 0,
+    "w": 9,
+    "h": 18
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select to_char(max(ts) at time zone 'America/New_York', 'MM-DD HH24:MI') as \"Lúc (Boston)\", trip_id as \"Chuyến\",\n       max(vehicle_id) as \"Xe\", round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\"\nfrom delay_event where route_id = '$route' and $__timeFilter(ts) and delay_sec > 300\ngroup by trip_id order by 4 desc limit 100"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   }
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Độ trễ tuyến $route theo phút (kéo chọn để thu hẹp khoảng thời gian)",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select bucket as time, avg_delay_sec / 60 as \"Trễ TB (phút)\", max_delay_sec / 60.0 as \"Trễ lớn nhất (phút)\"\nfrom route_delay_1m where route_id = '$route' and $__timeFilter(bucket) order by bucket"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "lineWidth": 1
+     }
+    },
+    "overrides": []
+   }
+  }
+ ],
+ "annotations": {
+  "list": []
+ }
+}

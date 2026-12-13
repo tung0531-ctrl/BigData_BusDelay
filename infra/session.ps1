@@ -5,7 +5,8 @@
 #   powershell -ExecutionPolicy Bypass -File infra\session.ps1 off        # tắt hẳn WSL2, trả RAM cho Windows
 #   powershell -ExecutionPolicy Bypass -File infra\session.ps1 status
 # Bộ thu dữ liệu (Task Scheduler) chạy độc lập, không bị ảnh hưởng.
-# WSL2 tự tắt khi không có lệnh nào dùng nó, nên khi bật phiên script giữ một tiến trình "sleep infinity" chạy ẩn.
+# WSL2 tự tắt khi không có lệnh nào dùng nó, nên khi bật phiên script giữ một tiến trình chạy ẩn: vòng lặp port-forward
+# Grafana ra http://localhost:3000 (tự nối lại nếu pod Grafana khởi động lại). Tiến trình này vừa giữ WSL2 sống.
 param([ValidateSet('realtime', 'batch', 'test', 'off', 'status')][string]$Mode = 'status')
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = 1
@@ -33,9 +34,11 @@ switch ($Mode) {
     }
     default {
         if (-not (Get-KeepAlive)) {
-            $p = Start-Process wsl.exe -ArgumentList "-d $distro -u root -- sleep infinity" -WindowStyle Hidden -PassThru
+            $loop = 'while true; do kubectl -n busdelay port-forward svc/grafana 3000:3000 >/dev/null 2>&1; sleep 3; done'
+            $p = Start-Process wsl.exe -ArgumentList "-d $distro -u root -- sh -c `"$loop`"" -WindowStyle Hidden -PassThru
             $p.Id | Set-Content $pidFile
         }
         wsl.exe -d $distro -u root -- sh -c "cd '$repo' && sh infra/session.sh $Mode"
+        'Grafana: http://localhost:3000 (tài khoản admin, mật khẩu GRAFANA_ADMIN_PASSWORD trong infra\secrets.local.env)'
     }
 }

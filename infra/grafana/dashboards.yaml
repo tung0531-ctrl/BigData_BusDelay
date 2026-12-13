@@ -1,0 +1,11 @@
+# Grafana đọc dashboard từ thư mục (ConfigMap grafana-dashboards). Sửa dashboard: sửa file JSON trong infra/grafana/dashboards/
+# rồi chạy lại infra/grafana/deploy.sh; sửa trên giao diện sẽ mất khi pod khởi động lại.
+apiVersion: 1
+providers:
+  - name: busdelay
+    folder: Xe buýt MBTA
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -137,6 +137,26 @@ kubectl apply -f infra/k8s/spark-streaming.yaml   # job streaming (session.ps1 r
 - Streaming chạy ổn định, dữ liệu trong TimescaleDB chậm ~35 giây so với thực tế. Đối chiếu MBTA V3 API cho 33 chuyến: giờ theo lịch khớp 33/33, giờ dự đoán lệch trung vị 0 giây.
 - RAM: driver ~1,5 GB, executor ~1,4 GB; phiên realtime có Spark ~6,7 GB trong WSL2.
 
+## Grafana 13.2.8
+
+Mở **http://localhost:3000** khi đang bật phiên (`session.ps1` tự port-forward), tài khoản `admin`, mật khẩu `GRAFANA_ADMIN_PASSWORD` trong `infra/secrets.local.env`.
+
+```sh
+sh infra/sql/grafana_role.sh            # tài khoản database "grafana" chỉ có quyền đọc
+py infra/grafana/build_dashboards.py    # (trên Windows) sinh JSON dashboard từ SQL trong script
+sh infra/grafana/deploy.sh              # nạp nguồn dữ liệu + dashboard, khởi động lại Grafana
+```
+
+- Nguồn dữ liệu TimescaleDB dùng tài khoản `grafana` chỉ đọc (đã thử: đọc được, ghi bị từ chối).
+- Dashboard là file trong [grafana/dashboards/](grafana/dashboards/), sinh từ [grafana/build_dashboards.py](grafana/build_dashboards.py). Sửa trên giao diện sẽ mất khi Grafana khởi động lại: muốn giữ thì sửa script.
+- **Thời gian thực**: số xe đang chạy, số và tỷ lệ xe trễ trên 5 phút, xe mất tín hiệu, bản đồ xe tô màu theo mức trễ, 10 tuyến trễ nhất, bảng xe trễ nhiều nhất, biểu đồ độ trễ toàn mạng và theo tuyến (biến `Tuyến`). Tự làm mới 30 giây.
+  - Các số liệu "đang chạy" chỉ tính **chuyến hiện tại của mỗi xe** (theo vị trí mới nhất), vì TripUpdates có cả chuyến sắp chạy đã gán xe.
+  - Hai biểu đồ theo thời gian lấy từ `route_delay_1m` (Spark), chậm vài phút do watermark và **có tính cả chuyến sắp chạy**.
+- **Phát lại hành trình**: chọn tuyến và khoảng thời gian; vệt đường đi (màu nhạt → đậm theo thời gian), bảng chuyến trễ, độ trễ theo phút (kéo chọn để thu hẹp).
+- Có ổ dữ liệu riêng và tắt tự cài plugin: không có hai điều này, Grafana 13 khởi động rất nặng (từng ăn hơn 3 nhân CPU và hết 512 MiB RAM).
+
+Đã thử (13/12/2026): mở bằng trình duyệt, cả 12 panel có dữ liệu; RAM ~250–310 MiB lúc rảnh.
+
 ## Dùng hằng ngày: bật/tắt theo phiên
 
 Trên Windows, từ thư mục repo:
@@ -149,7 +169,7 @@ powershell -ExecutionPolicy Bypass -File infra\session.ps1 off        # tắt h�
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 status     # không làm WSL2 bật lên
 ```
 
-- Khi bật phiên, script giữ một tiến trình WSL2 chạy ẩn để cụm không tự tắt; `off` dừng tiến trình đó và chạy `wsl --shutdown` (tắt mọi bản Linux trong WSL2).
+- Khi bật phiên, script giữ một tiến trình WSL2 chạy ẩn (vòng lặp port-forward Grafana ra `localhost:3000`) để cụm không tự tắt; `off` dừng tiến trình đó và chạy `wsl --shutdown` (tắt mọi bản Linux trong WSL2).
 - Phần đặt số pod nằm ở [session.sh](session.sh): thành phần chưa triển khai thì bỏ qua; khi thêm Spark, Airflow, Grafana thì thêm vào danh sách của từng phiên.
 - Bộ thu dữ liệu chạy độc lập trên Windows, không bị ảnh hưởng.
 

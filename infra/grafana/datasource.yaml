@@ -1,0 +1,17 @@
+# Nguồn dữ liệu Grafana: TimescaleDB bằng tài khoản grafana (chỉ đọc). Mật khẩu lấy từ biến môi trường (Secret grafana).
+apiVersion: 1
+datasources:
+  - name: TimescaleDB
+    uid: timescaledb
+    type: grafana-postgresql-datasource
+    url: timescaledb.busdelay.svc:5432
+    user: grafana
+    isDefault: true
+    editable: false
+    jsonData:
+      database: busdelay
+      sslmode: disable
+      timescaledb: true
+      postgresVersion: 1700
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

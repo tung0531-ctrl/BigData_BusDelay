@@ -9,9 +9,9 @@ NS=busdelay
 
 case "$1" in
   realtime|test)  # test = realtime; phát lại dữ liệu nhanh làm riêng
-    PLAN="statefulset/kafka=3 statefulset/minio=1 statefulset/timescaledb=1 deployment/connect=1 deployment/forwarder=1 deployment/spark-streaming=1" ;;
+    PLAN="statefulset/kafka=3 statefulset/minio=1 statefulset/timescaledb=1 deployment/connect=1 deployment/forwarder=1 deployment/spark-streaming=1 deployment/grafana=1" ;;
   batch)          # không cần Kafka; giữ kho dữ liệu cho phân tích
-    PLAN="deployment/spark-streaming=0 deployment/forwarder=0 deployment/connect=0 statefulset/kafka=0 statefulset/minio=1 statefulset/timescaledb=1" ;;
+    PLAN="deployment/spark-streaming=0 deployment/forwarder=0 deployment/connect=0 statefulset/kafka=0 statefulset/minio=1 statefulset/timescaledb=1 deployment/grafana=1" ;;
   status)
     kubectl -n $NS get statefulset,deployment -o custom-columns='THÀNH PHẦN:.metadata.name,MUỐN:.spec.replicas,SẴN SÀNG:.status.readyReplicas'
     kubectl -n $NS top pod --no-headers 2>/dev/null || true

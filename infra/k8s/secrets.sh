@@ -12,4 +12,5 @@ make_secret() {
   rm -f /tmp/secret.env
 }
 make_secret minio-root '^MINIO_ROOT_'
-make_secret timescaledb '^(POSTGRES_PASSWORD|BUSDELAY_DB_PASSWORD|AIRFLOW_DB_PASSWORD)='
+make_secret timescaledb '^(POSTGRES_PASSWORD|BUSDELAY_DB_PASSWORD|AIRFLOW_DB_PASSWORD|GRAFANA_DB_PASSWORD)='
+make_secret grafana '^(GRAFANA_ADMIN_PASSWORD|GRAFANA_DB_PASSWORD)='

@@ -1,0 +1,74 @@
+# Grafana: dashboard của hệ thống. Nguồn dữ liệu và dashboard nạp sẵn từ ConfigMap (tạo bằng infra/grafana/deploy.sh).
+# Có ổ dữ liệu riêng: không có thì mỗi lần khởi động Grafana 13 chạy lại toàn bộ bước chuyển đổi database nội bộ (rất nặng).
+# Mở trên Windows: http://localhost:3000 (session.ps1 tự port-forward khi bật phiên).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: grafana-data, namespace: busdelay}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: busdelay
+spec:
+  selector: {app: grafana}
+  ports:
+  - {name: http, port: 3000}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: busdelay
+spec:
+  replicas: 1
+  strategy: {type: Recreate}      # ổ dữ liệu chỉ gắn được cho một pod
+  selector:
+    matchLabels: {app: grafana}
+  template:
+    metadata:
+      labels: {app: grafana}
+    spec:
+      securityContext: {fsGroup: 472}   # user grafana trong image
+      containers:
+      - name: grafana
+        image: grafana/grafana:13.2.8
+        env:
+        - {name: GF_SECURITY_ADMIN_USER, value: admin}
+        - name: GF_SECURITY_ADMIN_PASSWORD
+          valueFrom: {secretKeyRef: {name: grafana, key: GRAFANA_ADMIN_PASSWORD}}
+        - name: GRAFANA_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: grafana, key: GRAFANA_DB_PASSWORD}}
+        - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+        - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+        - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+        - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+        - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}   # không tự tải plugin mặc định từ Internet lúc khởi động
+        - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/realtime.json}
+        - {name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL, value: 10s}
+        ports:
+        - {name: http, containerPort: 3000}
+        readinessProbe:
+          httpGet: {path: /api/health, port: 3000}
+          periodSeconds: 10
+        resources:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {memory: 1Gi}           # 512Mi không đủ cho Grafana 13 (đo ~400–500 MiB lúc rảnh)
+        volumeMounts:
+        - {name: data, mountPath: /var/lib/grafana}
+        - {name: datasources, mountPath: /etc/grafana/provisioning/datasources}
+        - {name: providers, mountPath: /etc/grafana/provisioning/dashboards}
+        - {name: dashboards, mountPath: /var/lib/grafana/dashboards}
+      volumes:
+      - name: data
+        persistentVolumeClaim: {claimName: grafana-data}
+      - name: datasources
+        configMap: {name: grafana-provisioning, items: [{key: datasource.yaml, path: datasource.yaml}]}
+      - name: providers
+        configMap: {name: grafana-provisioning, items: [{key: dashboards.yaml, path: dashboards.yaml}]}
+      - name: dashboards
+        configMap: {name: grafana-dashboards}
