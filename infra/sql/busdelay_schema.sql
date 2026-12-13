@@ -98,3 +98,137 @@ SELECT add_retention_policy('delay_event', INTERVAL '4 weeks', if_not_exists => 
 CREATE TABLE IF NOT EXISTS stg_vehicle_position (LIKE vehicle_position);
 CREATE TABLE IF NOT EXISTS stg_delay_event (LIKE delay_event);
 CREATE TABLE IF NOT EXISTS stg_route_delay_1m (LIKE route_delay_1m);
+
+-- ===================== CẢNH BÁO (quyết định 14/12) =====================
+-- Mức trễ thường lệ theo tuyến/loại ngày/giờ (giờ Boston), do Spark Batch (history_analysis.py) ghi đè từ dữ liệu lịch sử.
+CREATE TABLE IF NOT EXISTS report_route_hour (
+  route_id text, day_type text, hour integer, n bigint, avg_delay_sec double precision);
+
+-- Mỗi sự việc một dòng: mở khi điều kiện xảy ra, đóng (ended_at) khi đã hết liên tục 2 phút. Giữ lâu dài.
+CREATE TABLE IF NOT EXISTS alert (
+  id          bigserial PRIMARY KEY,
+  kind        text NOT NULL,          -- route_abnormal | vehicle_late | stationary | signal_lost
+  subject     text NOT NULL,          -- mã tuyến (route_abnormal) hoặc mã xe
+  route_id    text,
+  vehicle_id  text,
+  trip_id     text,
+  started_at  timestamptz NOT NULL,   -- lúc điều kiện bắt đầu đúng
+  ended_at    timestamptz,            -- null = đang mở
+  last_value  double precision,       -- giây trễ vượt mốc / mét di chuyển / phút mất tín hiệu
+  detail      text,
+  updated_at  timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS alert_open_one ON alert (kind, subject) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS alert_started ON alert (started_at DESC);
+-- Trạm cuối của mỗi chuyến trong lịch đang dùng; Spark Streaming ghi đè lúc khởi động.
+CREATE TABLE IF NOT EXISTS trip_last_stop (trip_id text PRIMARY KEY, last_stop_sequence integer);
+-- Điều kiện đang đúng nhưng chưa đủ thời gian giữ (xe trễ nghiêm trọng cần liên tục 3 phút)
+CREATE TABLE IF NOT EXISTS alert_candidate (
+  kind text, subject text, first_seen timestamptz, last_seen timestamptz, PRIMARY KEY (kind, subject));
+
+-- Đánh giá lại mọi cảnh báo. Spark Streaming gọi sau mỗi lô vị trí xe (~20 giây). Mốc thời gian t = vị trí mới nhất
+-- (không dùng giờ hệ thống), nên phát lại dữ liệu cũ vẫn ra đúng cảnh báo. Trả về số cảnh báo được mở/cập nhật.
+--   route_abnormal: TB trễ hiện tại của tuyến (xe đang chạy) cao hơn mức thường lệ cùng tuyến/giờ >= 10 phút, >= 3 xe.
+--   vehicle_late:   xe trễ hơn TB các xe khác cùng tuyến >= 15 phút (không có xe khác: so mức thường lệ), liên tục 3 phút.
+--   stationary:     di chuyển < 50 m trong 10 phút, đang giữa hành trình.
+--   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua).
+--   "Giữa hành trình" = không ở bến đầu (trạm 1), chưa tới bến cuối (trip_last_stop), chuyến đang có dự đoán.
+CREATE OR REPLACE FUNCTION refresh_alerts() RETURNS integer LANGUAGE plpgsql AS $fn$
+DECLARE
+  t timestamptz;
+  local_ts timestamp;
+  dt text;
+  hr int;
+  changed int;
+BEGIN
+  SELECT max(ts) INTO t FROM vehicle_position WHERE ts > now() - INTERVAL '2 days';
+  IF t IS NULL THEN RETURN 0; END IF;
+  local_ts := t AT TIME ZONE 'America/New_York';
+  hr := extract(hour FROM local_ts);
+  dt := CASE WHEN extract(isodow FROM local_ts) IN (6, 7) THEN 'cuối tuần' ELSE 'ngày thường' END;
+
+  CREATE TEMP TABLE IF NOT EXISTS _cur (kind text, subject text, route_id text, vehicle_id text, trip_id text,
+                                        value double precision, detail text, hold interval) ON COMMIT DROP;
+  TRUNCATE _cur;
+
+  -- 1, 2: trễ theo tuyến và theo xe (chuyến hiện tại của xe đang chạy, như dashboard)
+  WITH v AS (SELECT DISTINCT ON (vehicle_id) vehicle_id, trip_id, route_id
+             FROM vehicle_position WHERE ts > t - INTERVAL '5 minutes' AND ts <= t ORDER BY vehicle_id, ts DESC),
+       d AS (SELECT DISTINCT ON (trip_id) trip_id, delay_sec
+             FROM delay_event WHERE ts > t - INTERVAL '10 minutes' AND ts <= t ORDER BY trip_id, ts DESC),
+       r AS (SELECT v.vehicle_id, v.trip_id, v.route_id, d.delay_sec FROM v JOIN d USING (trip_id)),
+       ra AS (SELECT route_id, count(*) AS n, sum(delay_sec)::float8 AS s FROM r GROUP BY route_id),
+       base AS (SELECT ra.route_id,
+                       -- tuyến tần suất cao MBTA đo theo giãn cách, ít điểm theo lịch: thiếu giờ này thì lấy TB cả ngày của tuyến
+                       coalesce(b.avg_delay_sec,
+                                (SELECT sum(n * avg_delay_sec) / sum(n) FROM report_route_hour
+                                 WHERE route_id = ra.route_id AND day_type = dt),
+                                (SELECT avg(avg_delay_sec) FROM report_route_hour WHERE day_type = dt AND hour = hr),
+                                0) AS baseline
+                FROM ra LEFT JOIN report_route_hour b ON b.route_id = ra.route_id AND b.day_type = dt AND b.hour = hr)
+  INSERT INTO _cur
+  SELECT 'route_abnormal', ra.route_id, ra.route_id, NULL, NULL, ra.s / ra.n - base.baseline,
+         format('Trễ TB %s phút, thường lệ %s phút (%s xe đang chạy)',
+                round((ra.s / ra.n / 60)::numeric, 1), round((base.baseline / 60)::numeric, 1), ra.n), INTERVAL '0'
+  FROM ra JOIN base USING (route_id)
+  WHERE ra.n >= 3 AND ra.s / ra.n - base.baseline >= 600
+  UNION ALL
+  SELECT 'vehicle_late', r.vehicle_id, r.route_id, r.vehicle_id, r.trip_id, r.delay_sec - x.ref,
+         format('Trễ %s phút, TB các xe khác cùng tuyến %s phút', round(r.delay_sec / 60.0, 1), round((x.ref / 60)::numeric, 1)),
+         INTERVAL '3 minutes'
+  FROM r JOIN ra USING (route_id) JOIN base USING (route_id),
+       LATERAL (SELECT CASE WHEN ra.n > 1 THEN (ra.s - r.delay_sec) / (ra.n - 1) ELSE base.baseline END AS ref) x
+  WHERE r.delay_sec - x.ref >= 900;
+
+  -- 3: đứng yên (khung bao các vị trí trong 10 phút < 50 m)
+  WITH w AS (SELECT vehicle_id, max(trip_id) AS trip_id, max(route_id) AS route_id,
+                    min(current_stop_sequence) AS min_seq, max(current_stop_sequence) AS max_seq,
+                    sqrt(power((max(lat) - min(lat)) * 111320, 2)
+                         + power((max(lon) - min(lon)) * 111320 * cos(radians(avg(lat))), 2)) AS extent_m
+             FROM vehicle_position WHERE ts > t - INTERVAL '10 minutes' AND ts <= t
+             GROUP BY vehicle_id
+             HAVING min(ts) <= t - INTERVAL '9 minutes'      -- quan sát đủ ~10 phút (vị trí ~20 giây/lần)
+                AND max(ts) > t - INTERVAL '5 minutes'       -- vẫn đang gửi vị trí (không thì là mất tín hiệu)
+                AND count(DISTINCT trip_id) = 1)
+  INSERT INTO _cur
+  SELECT 'stationary', w.vehicle_id, w.route_id, w.vehicle_id, w.trip_id, w.extent_m,
+         format('Di chuyển %s m trong 10 phút, đang ở trạm thứ %s', round(w.extent_m::numeric), w.max_seq), INTERVAL '0'
+  FROM w
+  WHERE w.extent_m < 50 AND w.min_seq > 1
+    AND w.max_seq < coalesce((SELECT last_stop_sequence FROM trip_last_stop s WHERE s.trip_id = w.trip_id), 2147483647)
+    AND EXISTS (SELECT 1 FROM delay_event e WHERE e.trip_id = w.trip_id AND e.ts > t - INTERVAL '5 minutes' AND e.ts <= t);
+
+  -- 4: mất tín hiệu (vị trí cuối 5–60 phút trước, lúc đó đang giữa hành trình)
+  INSERT INTO _cur
+  SELECT 'signal_lost', l.vehicle_id, l.route_id, l.vehicle_id, l.trip_id, extract(epoch FROM t - l.ts) / 60,
+         format('Không có vị trí mới %s phút, lần cuối ở trạm thứ %s', round(extract(epoch FROM t - l.ts) / 60), l.current_stop_sequence),
+         INTERVAL '0'
+  FROM (SELECT DISTINCT ON (vehicle_id) vehicle_id, trip_id, route_id, ts, current_stop_sequence
+        FROM vehicle_position WHERE ts > t - INTERVAL '60 minutes' AND ts <= t ORDER BY vehicle_id, ts DESC) l
+  WHERE l.ts <= t - INTERVAL '5 minutes' AND l.current_stop_sequence > 1
+    AND l.current_stop_sequence < coalesce((SELECT last_stop_sequence FROM trip_last_stop s WHERE s.trip_id = l.trip_id), 2147483647)
+    AND EXISTS (SELECT 1 FROM delay_event e WHERE e.trip_id = l.trip_id
+                AND e.ts BETWEEN l.ts - INTERVAL '3 minutes' AND l.ts + INTERVAL '1 minute');
+
+  -- Vòng đời: ứng viên -> mở khi giữ đủ lâu -> đóng khi điều kiện hết
+  DELETE FROM alert_candidate c WHERE NOT EXISTS (SELECT 1 FROM _cur WHERE kind = c.kind AND subject = c.subject);
+  INSERT INTO alert_candidate SELECT DISTINCT kind, subject, t, t FROM _cur
+  ON CONFLICT (kind, subject) DO UPDATE SET last_seen = EXCLUDED.last_seen;
+
+  INSERT INTO alert (kind, subject, route_id, vehicle_id, trip_id, started_at, last_value, detail, updated_at)
+  SELECT c.kind, c.subject, c.route_id, c.vehicle_id, c.trip_id, ac.first_seen, c.value, c.detail, t
+  FROM _cur c JOIN alert_candidate ac USING (kind, subject)
+  WHERE ac.first_seen <= t - c.hold
+     OR EXISTS (SELECT 1 FROM alert o WHERE o.kind = c.kind AND o.subject = c.subject AND o.ended_at IS NULL)
+  ON CONFLICT (kind, subject) WHERE ended_at IS NULL
+  DO UPDATE SET last_value = EXCLUDED.last_value, detail = EXCLUDED.detail, route_id = EXCLUDED.route_id,
+                trip_id = EXCLUDED.trip_id, updated_at = EXCLUDED.updated_at;
+  GET DIAGNOSTICS changed = ROW_COUNT;
+
+  -- Chống nhấp nháy quanh ngưỡng: chỉ đóng khi điều kiện đã hết liên tục 2 phút; giờ kết thúc = lần cuối còn đúng.
+  UPDATE alert a SET ended_at = a.updated_at
+  WHERE a.ended_at IS NULL AND a.updated_at <= t - INTERVAL '2 minutes'
+    AND NOT EXISTS (SELECT 1 FROM _cur c WHERE c.kind = a.kind AND c.subject = a.subject);
+  RETURN changed;
+END
+$fn$;

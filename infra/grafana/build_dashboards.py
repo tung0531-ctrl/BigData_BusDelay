@@ -32,6 +32,18 @@ LATEST_DELAY = """select distinct on (trip_id) trip_id, stop_id, delay_sec, sche
 RUNNING = f"""v as ({CURRENT}), d as ({LATEST_DELAY}),
 r as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))"""
 
+# Cảnh báo (bảng alert, do refresh_alerts() trong TimescaleDB mở/đóng). Chỉ tính cảnh báo được cập nhật trong 5 phút,
+# để khi luồng xử lý dừng thì dashboard không hiện cảnh báo cũ như đang mở.
+OPEN_ALERT = "from alert where ended_at is null and updated_at > now() - interval '5 minutes'"
+ALERTS = [  # mã, nhãn, màu
+    ("route_abnormal", "Tuyến trễ bất thường", "red"),
+    ("vehicle_late", "Xe trễ nghiêm trọng", "purple"),
+    ("stationary", "Xe đứng yên", "yellow"),
+    ("signal_lost", "Mất tín hiệu", "#f2f2f2"),  # nền bản đồ tối: trắng mới nổi
+]
+ALERT_LABEL = "case kind " + " ".join(f"when '{k}' then '{t}'" for k, t, _ in ALERTS) + " end"
+ALERT_COLORS = [{"type": "value", "options": {t: {"color": c, "index": i} for i, (_, t, c) in enumerate(ALERTS)}}]
+
 
 def target(sql, fmt="table"):
     return {"refId": "A", "datasource": DS, "format": fmt, "rawQuery": True, "editorMode": "code", "rawSql": sql.strip()}
@@ -84,27 +96,57 @@ with {RUNNING} select count(*) filter (where delay_sec > 300) as "Xe" from r""",
 with {RUNNING}
 select 100.0 * count(*) filter (where delay_sec > 300) / nullif(count(*), 0) as "Tỷ lệ" from r""",
          unit="percent", color="orange", desc="Trên số xe đang chạy có độ trễ."),
-    stat(4, "Mất tín hiệu", 18, """
-select count(*) as "Xe" from (select vehicle_id from vehicle_position where ts > now() - interval '30 minutes'
-  group by vehicle_id having max(ts) < now() - interval '5 minutes') x""", color="#8e8e8e",
-         desc="Xe có vị trí trong 30 phút qua nhưng không có vị trí mới quá 5 phút (gồm cả xe đã hết chuyến)."),
+    stat(4, "Cảnh báo đang mở", 18, f"""select count(*) as "Cảnh báo" {OPEN_ALERT}""", color="red",
+         desc="Tổng số cảnh báo đang mở, cả 4 loại. Chi tiết ở hàng bên dưới và bảng \"Cảnh báo đang mở\"."),
+    # hàng số đếm từng loại cảnh báo
+    *[stat(20 + i, t, 6 * i, f"""select count(*) as "{t}" {OPEN_ALERT} and kind = '{k}'""", color=c, desc=d)
+      | {"gridPos": {"x": 6 * i, "y": 4, "w": 6, "h": 3}}
+      for i, ((k, t, c), d) in enumerate(zip(ALERTS, [
+          "Tuyến có độ trễ trung bình hiện tại (các xe đang chạy, ít nhất 3 xe) cao hơn mức thường lệ của chính tuyến "
+          "ở cùng loại ngày và giờ (từ dữ liệu lịch sử MBTA 2025–2026) từ 10 phút trở lên.",
+          "Xe trễ hơn độ trễ trung bình của các xe khác cùng tuyến từ 15 phút trở lên, liên tục ít nhất 3 phút.",
+          "Xe di chuyển dưới 50 m trong 10 phút khi đang giữa hành trình (không tính bến đầu, bến cuối).",
+          "Xe không gửi vị trí mới quá 5 phút khi đang giữa hành trình (không tính xe đã về bến cuối).",
+      ]))],
     # chú giải Geomap chỉ hiện theo ngưỡng số ("1+", "2+"), nên tắt và ghi chú màu ngay trong tiêu đề
-    geomap(5, "Bản đồ xe buýt — 🔵 sớm · 🟢 đúng giờ · 🟠 trễ 5–10 phút · 🔴 trễ trên 10 phút · ⚪ không rõ",
-           0, 4, 15, 17, f"""
-with v as ({CURRENT}), d as ({LATEST_DELAY})
+    geomap(5, "Bản đồ xe buýt — 🔵 sớm · 🟢 đúng giờ · 🟠 trễ 5–10 phút · 🔴 trễ trên 10 phút · ⚪ không rõ "
+              "| ★ cảnh báo: 🟣 trễ nghiêm trọng · 🟡 đứng yên · ⚪ mất tín hiệu",
+           0, 7, 15, 17, "", {"fieldConfig": {"defaults": {}, "overrides": [
+               {"matcher": {"id": "byName", "options": "Mức"},
+                "properties": [{"id": k, "value": v} for k, v in LEVEL_FIELD.items()]},
+               {"matcher": {"id": "byName", "options": "Cảnh báo"},
+                "properties": [{"id": "mappings", "value": ALERT_COLORS}, {"id": "color", "value": {"mode": "thresholds"}},
+                               {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "red", "value": None}]}}]}]}},
+           desc="Vị trí mới nhất trong 5 phút. Xanh dương: sớm; xanh lá: đúng giờ; cam: trễ 5–10 phút; "
+                "đỏ: trễ trên 10 phút; xám: không có độ trễ (chuyến tăng cường, chưa có dự đoán). "
+                "Ngôi sao: xe đang có cảnh báo (tím: trễ nghiêm trọng, vàng: đứng yên, trắng: mất tín hiệu); xe mất tín hiệu hiện ở vị trí cuối cùng đã biết.")
+    | {"targets": [
+        target(f"""with v as ({CURRENT}), d as ({LATEST_DELAY})
 select v.lat as latitude, v.lon as longitude, v.vehicle_id as "Xe", v.route_id as "Tuyến",
        round(d.delay_sec / 60.0, 1) as "Trễ (phút)", d.stop_id as "Trạm kế tiếp", {LEVEL_SQL} as "Mức"
-from v left join d using (trip_id)""",
-           {"type": "markers", "name": "Xe buýt", "tooltip": True,
-            "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
-            "config": {"showLegend": False, "style": {"size": {"fixed": 6}, "opacity": 0.9,
-                                                     "color": {"field": "Mức", "fixed": "green"}}},
-            "fieldConfig": {"defaults": {}, "overrides": [
-                {"matcher": {"id": "byName", "options": "Mức"},
-                 "properties": [{"id": k, "value": v} for k, v in LEVEL_FIELD.items()]}]}},
-           desc="Vị trí mới nhất trong 5 phút. Xanh dương: sớm; xanh lá: đúng giờ; cam: trễ 5–10 phút; "
-                "đỏ: trễ trên 10 phút; xám: không có độ trễ (chuyến tăng cường, chưa có dự đoán)."),
-    panel(6, "table", "10 tuyến trễ nhất (xe đang chạy)", 15, 4, 9, 9, f"""
+from v left join d using (trip_id)"""),
+        # vị trí cuối cùng đã biết của xe có cảnh báo (xe mất tín hiệu không còn trong 5 phút gần nhất)
+        dict(target(f"""select distinct on (a.vehicle_id) p.lat as latitude, p.lon as longitude, a.vehicle_id as "Xe",
+       a.route_id as "Tuyến", {ALERT_LABEL} as "Cảnh báo", a.detail as "Chi tiết"
+from (select * {OPEN_ALERT} and vehicle_id is not null) a
+join vehicle_position p on p.vehicle_id = a.vehicle_id and p.ts > now() - interval '70 minutes'
+order by a.vehicle_id, p.ts desc"""), refId="B")]}
+    | {"options": {"view": {"id": "coords", "lat": 42.34, "lon": -71.08, "zoom": 11, "allLayers": True},
+                   "controls": {"showZoom": True, "mouseWheelZoom": True, "showScale": True},
+                   "basemap": {"type": "default", "name": "Nền bản đồ"}, "tooltip": {"mode": "details"},
+                   "layers": [
+                       {"type": "markers", "name": "Xe buýt", "tooltip": True,
+                        "filterData": {"id": "byRefId", "options": "A"},
+                        "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+                        "config": {"showLegend": False, "style": {"size": {"fixed": 6}, "opacity": 0.9,
+                                                                 "color": {"field": "Mức", "fixed": "green"}}}},
+                       {"type": "markers", "name": "Cảnh báo", "tooltip": True,
+                        "filterData": {"id": "byRefId", "options": "B"},
+                        "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+                        "config": {"showLegend": False, "style": {"size": {"fixed": 13}, "opacity": 1,
+                                                                 "symbol": {"mode": "fixed", "fixed": "img/icons/marker/star.svg"},
+                                                                 "color": {"field": "Cảnh báo", "fixed": "red"}}}}]}},
+    panel(6, "table", "10 tuyến trễ nhất (xe đang chạy)", 15, 7, 9, 9, f"""
 with {RUNNING}
 select route_id as "Tuyến", round(avg(delay_sec) / 60.0, 1) as "Trễ TB (phút)",
        round(max(delay_sec) / 60.0, 1) as "Trễ lớn nhất (phút)", count(*) as "Số xe"
@@ -116,21 +158,44 @@ from r group by route_id order by 2 desc limit 10""",
                                           {"color": "green", "value": None}, {"color": "orange", "value": 5},
                                           {"color": "red", "value": 10}]}}]}]},
           options={"showHeader": True}),
-    panel(7, "table", "Xe đang trễ nhiều nhất", 15, 13, 9, 8, f"""
+    panel(7, "table", "Xe đang trễ nhiều nhất", 15, 16, 9, 8, f"""
 with {RUNNING}
 select route_id as "Tuyến", vehicle_id as "Xe", stop_id as "Trạm kế tiếp",
        round(delay_sec / 60.0, 1) as "Trễ (phút)", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as "Lịch",
        to_char(predicted_ts at time zone 'America/New_York', 'HH24:MI') as "Dự đoán"
 from r where delay_sec > 300 order by delay_sec desc limit 50""",
           desc="Chuyến hiện tại của mỗi xe (một xe một dòng). Giờ hiển thị theo giờ Boston.", options={"showHeader": True}),
-    panel(8, "timeseries", "Độ trễ trung bình toàn mạng theo thời gian", 0, 21, 12, 9, """
+    panel(12, "table", "Cảnh báo đang mở", 0, 24, 14, 9, f"""
+select {ALERT_LABEL} as "Loại", route_id as "Tuyến", vehicle_id as "Xe",
+       to_char(started_at at time zone 'America/New_York', 'HH24:MI') as "Từ lúc",
+       round(extract(epoch from updated_at - started_at) / 60) as "Kéo dài (phút)", detail as "Chi tiết"
+{OPEN_ALERT}
+order by array_position(array[{', '.join(f"'{k}'" for k, _, _ in ALERTS)}], kind), started_at""",
+          desc="Mỗi sự việc một dòng; tự đóng khi điều kiện hết. Giờ theo giờ Boston. Đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
+          options={"showHeader": True},
+          fieldConfig={"defaults": {}, "overrides": [
+              {"matcher": {"id": "byName", "options": "Loại"},
+               "properties": [{"id": "mappings", "value": ALERT_COLORS},
+                              {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+                              {"id": "custom.width", "value": 170}]},
+              {"matcher": {"id": "byName", "options": "Chi tiết"}, "properties": [{"id": "custom.width", "value": 380}]}]}),
+    panel(13, "timeseries", "Cảnh báo mới theo thời gian (15 phút)", 14, 24, 10, 9, f"""
+select time_bucket('15 minutes', started_at) as time, {ALERT_LABEL} as metric, count(*) as value
+from alert where $__timeFilter(started_at) group by 1, 2 order by 1""", fmt="time_series",
+          desc="Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại.",
+          fieldConfig={"defaults": {"custom": {"drawStyle": "bars", "fillOpacity": 70, "stacking": {"mode": "normal"},
+                                               "lineWidth": 0}, "decimals": 0},
+                       "overrides": [{"matcher": {"id": "byName", "options": t},
+                                      "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
+                                     for _, t, c in ALERTS]}),
+    panel(8, "timeseries", "Độ trễ trung bình toàn mạng theo thời gian", 0, 33, 12, 9, """
 select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as "Trễ TB (phút)",
        100.0 * sum(late_trips) / sum(trips) as "% chuyến trễ"
 from route_delay_1m where $__timeFilter(bucket) group by bucket order by bucket""", fmt="time_series",
           fieldConfig={"defaults": {"custom": {"lineWidth": 1, "fillOpacity": 10}}, "overrides": [
               {"matcher": {"id": "byName", "options": "% chuyến trễ"},
                "properties": [{"id": "unit", "value": "percent"}, {"id": "custom.axisPlacement", "value": "right"}]}]}),
-    panel(9, "timeseries", "Độ trễ theo thời gian – tuyến $route", 12, 21, 12, 9, """
+    panel(9, "timeseries", "Độ trễ theo thời gian – tuyến $route", 12, 33, 12, 9, """
 select bucket as time, avg_delay_sec / 60 as "Trễ TB (phút)", max_delay_sec / 60.0 as "Trễ lớn nhất (phút)",
        trips as "Số chuyến"
 from route_delay_1m where route_id = '$route' and $__timeFilter(bucket) order by bucket""", fmt="time_series",
@@ -145,8 +210,8 @@ select 100.0 * avg((delay_sec > 300)::int) as "Tỷ lệ" from stop_arrival wher
          unit="percent", color="red",
          desc="Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán "
               "cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).")
-    | {"gridPos": {"x": 0, "y": 30, "w": 6, "h": 9}},
-    panel(11, "timeseries", "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)", 6, 30, 18, 9, """
+    | {"gridPos": {"x": 0, "y": 42, "w": 6, "h": 9}},
+    panel(11, "timeseries", "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)", 6, 42, 18, 9, """
 select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as "Dự đoán tại trạm kế tiếp (phút)"
 from delay_event where $__timeFilter(ts) group by 1 order by 1""", fmt="time_series",
           desc="Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",

@@ -29,6 +29,7 @@ Ghi ngắn các lần tối ưu đáng kể, kèm số đo trước/sau, để d
 | 14/12 | Spark Streaming | Tính cả chuyến sắp chạy, số liệu lệch với dashboard | Nối bán phần với luồng vị trí xe theo `trip_id` | `delay_event` bớt ~16% dòng thừa; mọi số liệu cùng một cách tính |
 | 14/12 | TimescaleDB | Chỉ có độ trễ dự đoán | Thêm `stop_arrival` (continuous aggregate): độ trễ thực tế ước lượng | Dự đoán 25,7% trễ > 5 phút, thực tế 30,4%: dự đoán của MBTA hơi lạc quan |
 | 14/12 | Spark Batch | Spark tự broadcast bảng lớn, driver hết RAM | Tắt broadcast tự động trong job nặng; `submit.sh` chỉnh được RAM driver | OOMKilled → chạy xong |
+| 14/12 | Cảnh báo | Cảnh báo mất tín hiệu báo cả xe đã hết chuyến; cảnh báo tuyến nhấp nháy quanh ngưỡng | Loại xe đã tới bến cuối (`trip_last_stop` từ GTFS); chỉ đóng cảnh báo khi điều kiện hết liên tục 2 phút | Mất tín hiệu: 65 → 2 cảnh báo; tuyến 108: 4 lần mở/đóng trong 3 phút → 1 sự việc. Hàm đánh giá ~110 ms/lô 20 giây |
 
 ## 3. Bài học chung
 

@@ -19,7 +19,7 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | Spark Streaming tính độ trễ → TimescaleDB (`spark/`) | Xong, đang chạy |
 | Grafana: dashboard thời gian thực, phát lại hành trình (`infra/grafana/`) | Xong |
 | Airflow (5 DAG), Spark Batch phân tích lịch sử (`airflow/`, `spark/`) | Xong |
-| Cảnh báo | Chưa làm (chờ chốt ngưỡng) |
+| Cảnh báo: tuyến trễ bất thường, xe trễ nghiêm trọng, xe đứng yên, mất tín hiệu (`infra/sql/`, dashboard thời gian thực) | Xong, đang chạy |
 
 ## Tài liệu
 

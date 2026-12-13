@@ -157,10 +157,30 @@ sh infra/grafana/deploy.sh              # nạp nguồn dữ liệu + dashboard,
   - Các số liệu "đang chạy" chỉ tính **chuyến hiện tại của mỗi xe** (theo vị trí mới nhất), vì TripUpdates có cả chuyến sắp chạy đã gán xe.
   - Hai biểu đồ theo thời gian lấy từ `route_delay_1m` (Spark), chậm vài phút do watermark; từ 14/12 Spark cũng chỉ tính chuyến đang chạy.
   - Hàng cuối: tỷ lệ đến trạm trễ trên 5 phút (**thực tế**, từ `stop_arrival`) và biểu đồ so độ trễ dự đoán với thực tế. Các ô "xe trễ" phía trên là **dự đoán** tại trạm kế tiếp.
+  - **Cảnh báo** (từ 14/12): ô tổng số cảnh báo, hàng số đếm 4 loại, ngôi sao trên bản đồ cho xe có cảnh báo (xe mất tín hiệu ở vị trí cuối đã biết), bảng "Cảnh báo đang mở", biểu đồ số cảnh báo mới theo 15 phút. Chi tiết ở mục "Cảnh báo" bên dưới.
 - **Phát lại hành trình**: chọn tuyến và khoảng thời gian; vệt đường đi (màu nhạt → đậm theo thời gian), bảng chuyến trễ, độ trễ theo phút (kéo chọn để thu hẹp).
 - Có ổ dữ liệu riêng và tắt tự cài plugin: không có hai điều này, Grafana 13 khởi động rất nặng (từng ăn hơn 3 nhân CPU và hết 512 MiB RAM).
 
 Đã thử (13/12/2026): mở bằng trình duyệt, cả 12 panel có dữ liệu; RAM ~250–310 MiB lúc rảnh.
+
+### Cảnh báo
+
+Hàm SQL `refresh_alerts()` (trong [sql/busdelay_schema.sql](sql/busdelay_schema.sql)) đánh giá lại mọi cảnh báo; Spark Streaming gọi nó sau mỗi lô vị trí xe (~20 giây). Mốc thời gian là **vị trí xe mới nhất**, không phải giờ hệ thống, nên phát lại dữ liệu cũ vẫn ra đúng cảnh báo.
+
+| Loại | Điều kiện |
+|---|---|
+| Tuyến trễ bất thường | Độ trễ TB hiện tại của tuyến (xe đang chạy, ≥ 3 xe) cao hơn **mức thường lệ** ≥ 10 phút |
+| Xe trễ nghiêm trọng | Xe trễ hơn TB các xe khác cùng tuyến ≥ 15 phút, liên tục ≥ 3 phút (tuyến chỉ có 1 xe: so với mức thường lệ) |
+| Xe đứng yên | Di chuyển < 50 m trong 10 phút, đang giữa hành trình |
+| Mất tín hiệu | Không có vị trí mới > 5 phút, đang giữa hành trình; quá 60 phút coi như xe đã ngừng chạy |
+
+- **Mức thường lệ** = độ trễ TB của tuyến cùng loại ngày (ngày thường/cuối tuần) và giờ, từ dữ liệu lịch sử MBTA (bảng `report_route_hour`, Spark Batch `history_analysis.py` ghi). Tuyến tần suất cao MBTA đo theo giãn cách nên có giờ không đủ điểm đo theo lịch: khi đó dùng TB cả ngày của tuyến, rồi TB mọi tuyến cùng giờ.
+- Mã tuyến lịch sử ("01", "SL1") được đổi sang `route_id` GTFS ("1", "741") để ghép với dữ liệu thời gian thực: khớp 110/114 tuyến đang chạy.
+- **Giữa hành trình** = không ở bến đầu và chưa tới bến cuối (bảng `trip_last_stop`, Spark Streaming ghi lúc khởi động). Không loại bến cuối thì xe hết chuyến (ngừng gửi vị trí) bị báo mất tín hiệu: 65 cảnh báo → 2.
+- Vòng đời: mỗi sự việc một dòng trong `alert`; mở khi điều kiện đúng (xe trễ nghiêm trọng cần giữ 3 phút, theo dõi ở `alert_candidate`), đóng khi điều kiện đã hết liên tục 2 phút (`ended_at` = lần cuối còn đúng). Không có khoảng chờ này thì cảnh báo tuyến nhấp nháy quanh ngưỡng (tuyến 108: mở/đóng 4 lần trong 3 phút).
+- Dashboard chỉ hiện cảnh báo được cập nhật trong 5 phút, để khi luồng xử lý dừng không còn hiện cảnh báo cũ như đang mở.
+- Test (chạy trong transaction rồi ROLLBACK, không để lại dữ liệu): `sh infra/sql/test_alerts.sh`. Thời gian chạy hàm: ~110 ms trên ~65 nghìn vị trí xe trong 70 phút.
+- Chỉ hiển thị trên dashboard; chưa gửi thông báo ra ngoài (email, chat).
 
 ## Airflow 3.4.1 (Helm chart chính thức 1.22.0, KubernetesExecutor)
 

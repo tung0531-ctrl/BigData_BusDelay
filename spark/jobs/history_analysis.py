@@ -13,6 +13,8 @@ import os
 
 from pyspark.sql import SparkSession, functions as F
 
+from delay_logic import latest_gtfs
+
 LATE_SEC = 300
 BUNCH_RATIO = 0.25
 RAIN_MM = 0.5
@@ -36,6 +38,13 @@ def late_stats(df):
 
 
 h = spark.read.parquet("s3a://history/bus_arrival/")
+# Mã tuyến lịch sử khác dữ liệu thời gian thực: "01" thay vì "1", "SL1" thay vì mã GTFS "741".
+# Bỏ số 0 đầu rồi đổi tên ngắn (route_short_name) sang route_id của GTFS, để ghép được với dữ liệu realtime.
+names = (spark.read.parquet(f"{latest_gtfs(spark)}/routes").where("route_type = '3'")
+         .select(F.col("route_short_name").alias("short"), F.col("route_id").alias("gtfs_route_id")))
+h = (h.withColumn("short", F.regexp_replace("route_id", r"^0+(?=\d)", ""))
+     .join(F.broadcast(names), "short", "left")
+     .withColumn("route_id", F.coalesce("gtfs_route_id", "short")).drop("short", "gtfs_route_id"))
 h = h.withColumn("hour", (F.col("sched_sec") / 3600).cast("int") % 24) \
      .withColumn("day_type", F.when(F.dayofweek("service_date").isin(1, 7), "cuối tuần").otherwise("ngày thường"))
 sched = h.where((F.col("standard_type") == "Schedule") & F.col("delay_sec").isNotNull()).cache()
@@ -51,6 +60,9 @@ save(sched.groupBy("route_id", "stop_id", "time_point_id").agg(*late_stats(sched
 save(sched.groupBy("day_type", "hour").agg(*late_stats(sched)), "report_hour")
 save(sched.groupBy(F.date_trunc("month", "service_date").cast("date").alias("month")).agg(*late_stats(sched)),
      "report_month")
+# Mức trễ thường lệ theo tuyến, loại ngày, giờ: mốc so sánh cho cảnh báo "tuyến trễ bất thường" (refresh_alerts)
+save(sched.groupBy("route_id", "day_type", "hour").agg(F.count("*").alias("n"), F.avg("delay_sec").alias("avg_delay_sec"))
+     .where("n >= 50"), "report_route_hour")
 
 # 2. Dồn xe
 save(headway.groupBy("route_id").agg(

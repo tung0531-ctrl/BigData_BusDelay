@@ -193,8 +193,8 @@
   {
    "id": 4,
    "type": "stat",
-   "title": "Mất tín hiệu",
-   "description": "Xe có vị trí trong 30 phút qua nhưng không có vị trí mới quá 5 phút (gồm cả xe đã hết chuyến).",
+   "title": "Cảnh báo đang mở",
+   "description": "Tổng số cảnh báo đang mở, cả 4 loại. Chi tiết ở hàng bên dưới và bảng \"Cảnh báo đang mở\".",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -215,7 +215,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select count(*) as \"Xe\" from (select vehicle_id from vehicle_position where ts > now() - interval '30 minutes'\n  group by vehicle_id having max(ts) < now() - interval '5 minutes') x"
+     "rawSql": "select count(*) as \"Cảnh báo\" from alert where ended_at is null and updated_at > now() - interval '5 minutes'"
     }
    ],
    "fieldConfig": {
@@ -223,7 +223,215 @@
      "unit": "none",
      "color": {
       "mode": "fixed",
-      "fixedColor": "#8e8e8e"
+      "fixedColor": "red"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center"
+   }
+  },
+  {
+   "id": 20,
+   "type": "stat",
+   "title": "Tuyến trễ bất thường",
+   "description": "Tuyến có độ trễ trung bình hiện tại (các xe đang chạy, ít nhất 3 xe) cao hơn mức thường lệ của chính tuyến ở cùng loại ngày và giờ (từ dữ liệu lịch sử MBTA 2025–2026) từ 10 phút trở lên.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 6,
+    "h": 3
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select count(*) as \"Tuyến trễ bất thường\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'route_abnormal'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "red"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center"
+   }
+  },
+  {
+   "id": 21,
+   "type": "stat",
+   "title": "Xe trễ nghiêm trọng",
+   "description": "Xe trễ hơn độ trễ trung bình của các xe khác cùng tuyến từ 15 phút trở lên, liên tục ít nhất 3 phút.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 4,
+    "w": 6,
+    "h": 3
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select count(*) as \"Xe trễ nghiêm trọng\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'vehicle_late'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "purple"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center"
+   }
+  },
+  {
+   "id": 22,
+   "type": "stat",
+   "title": "Xe đứng yên",
+   "description": "Xe di chuyển dưới 50 m trong 10 phút khi đang giữa hành trình (không tính bến đầu, bến cuối).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 6,
+    "h": 3
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select count(*) as \"Xe đứng yên\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'stationary'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "yellow"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center"
+   }
+  },
+  {
+   "id": 23,
+   "type": "stat",
+   "title": "Mất tín hiệu",
+   "description": "Xe không gửi vị trí mới quá 5 phút khi đang giữa hành trình (không tính xe đã về bến cuối).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 4,
+    "w": 6,
+    "h": 3
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select count(*) as \"Mất tín hiệu\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'signal_lost'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#f2f2f2"
      }
     },
     "overrides": []
@@ -245,15 +453,15 @@
   {
    "id": 5,
    "type": "geomap",
-   "title": "Bản đồ xe buýt — 🔵 sớm · 🟢 đúng giờ · 🟠 trễ 5–10 phút · 🔴 trễ trên 10 phút · ⚪ không rõ",
-   "description": "Vị trí mới nhất trong 5 phút. Xanh dương: sớm; xanh lá: đúng giờ; cam: trễ 5–10 phút; đỏ: trễ trên 10 phút; xám: không có độ trễ (chuyến tăng cường, chưa có dự đoán).",
+   "title": "Bản đồ xe buýt — 🔵 sớm · 🟢 đúng giờ · 🟠 trễ 5–10 phút · 🔴 trễ trên 10 phút · ⚪ không rõ | ★ cảnh báo: 🟣 trễ nghiêm trọng · 🟡 đứng yên · ⚪ mất tín hiệu",
+   "description": "Vị trí mới nhất trong 5 phút. Xanh dương: sớm; xanh lá: đúng giờ; cam: trễ 5–10 phút; đỏ: trễ trên 10 phút; xám: không có độ trễ (chuyến tăng cường, chưa có dự đoán). Ngôi sao: xe đang có cảnh báo (tím: trễ nghiêm trọng, vàng: đứng yên, trắng: mất tín hiệu); xe mất tín hiệu hiện ở vị trí cuối cùng đã biết.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 0,
-    "y": 4,
+    "y": 7,
     "w": 15,
     "h": 17
    },
@@ -268,6 +476,17 @@
      "rawQuery": true,
      "editorMode": "code",
      "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc)\nselect v.lat as latitude, v.lon as longitude, v.vehicle_id as \"Xe\", v.route_id as \"Tuyến\",\n       round(d.delay_sec / 60.0, 1) as \"Trễ (phút)\", d.stop_id as \"Trạm kế tiếp\", case when d.delay_sec is null then 4 when d.delay_sec < -60 then 0 when d.delay_sec <= 300 then 1\n       when d.delay_sec <= 600 then 2 else 3 end as \"Mức\"\nfrom v left join d using (trip_id)"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select distinct on (a.vehicle_id) p.lat as latitude, p.lon as longitude, a.vehicle_id as \"Xe\",\n       a.route_id as \"Tuyến\", case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Cảnh báo\", a.detail as \"Chi tiết\"\nfrom (select * from alert where ended_at is null and updated_at > now() - interval '5 minutes' and vehicle_id is not null) a\njoin vehicle_position p on p.vehicle_id = a.vehicle_id and p.ts > now() - interval '70 minutes'\norder by a.vehicle_id, p.ts desc"
     }
    ],
    "fieldConfig": {
@@ -349,6 +568,58 @@
         }
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Cảnh báo"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "Tuyến trễ bất thường": {
+            "color": "red",
+            "index": 0
+           },
+           "Xe trễ nghiêm trọng": {
+            "color": "purple",
+            "index": 1
+           },
+           "Xe đứng yên": {
+            "color": "yellow",
+            "index": 2
+           },
+           "Mất tín hiệu": {
+            "color": "#f2f2f2",
+            "index": 3
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "red",
+           "value": null
+          }
+         ]
+        }
+       }
+      ]
      }
     ]
    },
@@ -369,11 +640,18 @@
      "type": "default",
      "name": "Nền bản đồ"
     },
+    "tooltip": {
+     "mode": "details"
+    },
     "layers": [
      {
       "type": "markers",
       "name": "Xe buýt",
       "tooltip": true,
+      "filterData": {
+       "id": "byRefId",
+       "options": "A"
+      },
       "location": {
        "mode": "coords",
        "latitude": "latitude",
@@ -392,11 +670,39 @@
         }
        }
       }
+     },
+     {
+      "type": "markers",
+      "name": "Cảnh báo",
+      "tooltip": true,
+      "filterData": {
+       "id": "byRefId",
+       "options": "B"
+      },
+      "location": {
+       "mode": "coords",
+       "latitude": "latitude",
+       "longitude": "longitude"
+      },
+      "config": {
+       "showLegend": false,
+       "style": {
+        "size": {
+         "fixed": 13
+        },
+        "opacity": 1,
+        "symbol": {
+         "mode": "fixed",
+         "fixed": "img/icons/marker/star.svg"
+        },
+        "color": {
+         "field": "Cảnh báo",
+         "fixed": "red"
+        }
+       }
+      }
      }
-    ],
-    "tooltip": {
-     "mode": "details"
-    }
+    ]
    }
   },
   {
@@ -410,7 +716,7 @@
    },
    "gridPos": {
     "x": 15,
-    "y": 4,
+    "y": 7,
     "w": 9,
     "h": 9
    },
@@ -481,7 +787,7 @@
    },
    "gridPos": {
     "x": 15,
-    "y": 13,
+    "y": 16,
     "w": 9,
     "h": 8
    },
@@ -503,6 +809,203 @@
    }
   },
   {
+   "id": 12,
+   "type": "table",
+   "title": "Cảnh báo đang mở",
+   "description": "Mỗi sự việc một dòng; tự đóng khi điều kiện hết. Giờ theo giờ Boston. Đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 14,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from updated_at - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom alert where ended_at is null and updated_at > now() - interval '5 minutes'\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Loại"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "Tuyến trễ bất thường": {
+            "color": "red",
+            "index": 0
+           },
+           "Xe trễ nghiêm trọng": {
+            "color": "purple",
+            "index": 1
+           },
+           "Xe đứng yên": {
+            "color": "yellow",
+            "index": 2
+           },
+           "Mất tín hiệu": {
+            "color": "#f2f2f2",
+            "index": 3
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Chi tiết"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 380
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Cảnh báo mới theo thời gian (15 phút)",
+   "description": "Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 14,
+    "y": 24,
+    "w": 10,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select time_bucket('15 minutes', started_at) as time, case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as metric, count(*) as value\nfrom alert where $__timeFilter(started_at) group by 1, 2 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      },
+      "lineWidth": 0
+     },
+     "decimals": 0
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Tuyến trễ bất thường"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Xe trễ nghiêm trọng"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Xe đứng yên"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "yellow"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Mất tín hiệu"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#f2f2f2"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
    "id": 8,
    "type": "timeseries",
    "title": "Độ trễ trung bình toàn mạng theo thời gian",
@@ -513,7 +1016,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 21,
+    "y": 33,
     "w": 12,
     "h": 9
    },
@@ -568,7 +1071,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 21,
+    "y": 33,
     "w": 12,
     "h": 9
    },
@@ -626,7 +1129,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 30,
+    "y": 42,
     "w": 6,
     "h": 9
    },
@@ -678,7 +1181,7 @@
    },
    "gridPos": {
     "x": 6,
-    "y": 30,
+    "y": 42,
     "w": 18,
     "h": 9
    },

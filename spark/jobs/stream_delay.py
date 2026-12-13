@@ -7,12 +7,13 @@ Ba luồng ghi, mỗi lô ~20 giây:
 Chuyến đang chạy = có vị trí xe trên đúng chuyến đó quanh thời điểm bản tin (nối bán phần giữa hai luồng,
 xem delay_logic.current_trips); TripUpdates có cả các chuyến sắp chạy, nay bị loại.
 Ghi bằng upsert qua bảng tạm stg_*, nên chạy lại một lô không sinh dòng trùng.
+Sau mỗi lô vị trí xe, gọi hàm SQL refresh_alerts() để mở/đóng cảnh báo (bảng alert; định nghĩa trong busdelay_schema.sql).
 Tiến độ (offset Kafka, trạng thái cửa sổ) lưu ở s3a://checkpoints/stream_delay/, khởi động lại thì chạy tiếp.
 Lịch chạy: phiên bản GTFS mới nhất trong MinIO, các chuyến xe buýt của hôm qua/hôm nay/ngày mai (giờ Boston).
 """
 import os
 
-from pyspark.sql import SparkSession
+from pyspark.sql import SparkSession, functions as F
 
 import delay_logic as L
 
@@ -39,8 +40,19 @@ def read(topic):
         .load())
 
 
-def upsert(table, cols, key, update=False):
-    """Hàm foreachBatch: ghi lô vào bảng tạm stg_<table>, rồi INSERT ... ON CONFLICT sang bảng chính."""
+def refresh_alerts():
+    """Đánh giá lại cảnh báo (hàm SQL refresh_alerts trong TimescaleDB). Lỗi thì chỉ ghi log, không làm dừng việc ghi dữ liệu."""
+    conn = spark._jvm.java.sql.DriverManager.getConnection(JDBC, USER, PASSWORD)
+    try:
+        conn.createStatement().execute("SELECT refresh_alerts()")
+    except Exception as e:  # noqa: BLE001
+        print(f"refresh_alerts lỗi: {e}")
+    finally:
+        conn.close()
+
+
+def upsert(table, cols, key, update=False, after=None):
+    """Hàm foreachBatch: ghi lô vào bảng tạm stg_<table>, rồi INSERT ... ON CONFLICT sang bảng chính; xong gọi after()."""
     c = ", ".join(cols)
     on_conflict = ("DO UPDATE SET " + ", ".join(f"{x} = EXCLUDED.{x}" for x in cols if x not in key)
                    if update else "DO NOTHING")
@@ -57,6 +69,8 @@ def upsert(table, cols, key, update=False):
             conn.createStatement().execute(sql)
         finally:
             conn.close()
+        if after:
+            after()
     return write
 
 
@@ -66,6 +80,10 @@ stop_times = (L.active_stop_times(spark, gtfs, dates)
               .repartition(PARTITIONS, "trip_id", "stop_sequence")
               .sortWithinPartitions("trip_id", "stop_sequence").cache())
 print(f"Lịch chạy: {gtfs}, ngày {dates}, {stop_times.count()} dòng giờ dừng của xe buýt")
+# Trạm cuối mỗi chuyến: cảnh báo đứng yên/mất tín hiệu bỏ qua xe đã về bến cuối (refresh_alerts)
+(stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"))
+ .write.mode("overwrite").option("truncate", "true")
+ .jdbc(JDBC, "trip_last_stop", properties={"user": USER, "password": PASSWORD, "driver": "org.postgresql.Driver"}))
 
 pos = (L.positions(read("vehicle_positions")).withWatermark("ts", WATERMARK)
        .dropDuplicatesWithinWatermark(["vehicle_id", "ts"]))
@@ -80,13 +98,14 @@ DELAY_COLS = ["ts", "trip_id", "route_id", "direction_id", "vehicle_id", "stop_i
 ROUTE_COLS = ["bucket", "route_id", "trips", "avg_delay_sec", "max_delay_sec", "late_trips", "severe_trips"]
 
 
-def start(df, name, table, cols, key, update=False, mode="append"):
+def start(df, name, table, cols, key, update=False, mode="append", after=None):
     return (df.writeStream.queryName(name).outputMode(mode).trigger(processingTime=TRIGGER)
             .option("checkpointLocation", f"{CHECKPOINT}/{name}")
-            .foreachBatch(upsert(table, cols, key, update)).start())
+            .foreachBatch(upsert(table, cols, key, update, after)).start())
 
 
-start(pos, "positions", "vehicle_position", POS_COLS, ["vehicle_id", "ts"])
+# Sau mỗi lô vị trí xe: đánh giá lại cảnh báo (mất tín hiệu cần chạy theo nhịp, kể cả khi xe không gửi gì mới)
+start(pos, "positions", "vehicle_position", POS_COLS, ["vehicle_id", "ts"], after=refresh_alerts)
 start(delays, "delays", "delay_event", DELAY_COLS, ["trip_id", "ts"])
 start(L.route_minute(delays), "route_minute", "route_delay_1m", ROUTE_COLS, ["route_id", "bucket"], update=True)
 spark.streams.awaitAnyTermination()
