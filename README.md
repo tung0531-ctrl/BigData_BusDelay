@@ -1,1 +1,50 @@
 # BigData_BusDelay
+
+Hệ thống theo dõi độ trễ xe buýt MBTA (Boston) theo thời gian thực và phân tích lịch sử. Đồ án môn Lưu trữ và xử lý dữ liệu lớn, Nhóm 15.
+
+Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured Streaming → TimescaleDB → Grafana; Kafka Connect → MinIO; Airflow + Spark Batch cho phân tích lịch sử; chạy trên k3s trong WSL2 (chưa dùng Docker để tiết kiệm RAM).
+
+## Trạng thái
+
+| Phần | Trạng thái |
+|---|---|
+| Bộ thu dữ liệu (`collector/`) | Xong, đang chạy |
+| Cụm k3s, Kafka, Spark, TimescaleDB, MinIO, Airflow, Grafana | Chưa làm, cần cài WSL2 trước |
+
+## Bộ thu dữ liệu
+
+Khoảng 20 giây một lần, tải [VehiclePositions](https://cdn.mbta.com/realtime/VehiclePositions.json) và [TripUpdates](https://cdn.mbta.com/realtime/TripUpdates.json):
+
+- Chỉ giữ xe buýt (route_type = 3 trong GTFS Static; danh sách tuyến tự cập nhật khi MBTA đổi bản).
+- Bỏ bản tin trùng theo mã xe/mã chuyến + timestamp.
+- TripUpdates chỉ giữ đến trạm thứ 3 còn giờ dự đoán (trạm SKIPPED xen giữa vẫn giữ). Cứ 5 phút lưu thêm một bản đầy đủ.
+- Lỗi mạng thì ghi log và thử lại, không dừng. Ổ còn dưới 5 GB thì tạm ngừng ghi.
+
+Dữ liệu ghi theo giờ UTC, mỗi dòng là `{"fetched_at", "feed_ts", "entity"}` với `entity` giữ nguyên bản tin gốc:
+
+```
+D:\bus_data\
+  raw\vehicle_positions\YYYY-MM-DD\HH.jsonl.gz
+  raw\trip_updates\YYYY-MM-DD\HH.jsonl.gz
+  raw\trip_updates_full\YYYY-MM-DD\HH.jsonl.gz
+  bus_routes.json   status.json   logs\collector.log
+```
+
+Đọc lại một file (bỏ qua khối cuối nếu máy tắt giữa lúc ghi): `collector.read_records(path)`.
+
+Lần chạy đầu tiên trên máy mới, khi chưa có `bus_routes.json`, vài phút đầu ghi mọi phương tiện (cả tàu điện) cho đến khi tải xong GTFS. Bước xử lý sau vẫn lọc theo tuyến nên không ảnh hưởng kết quả.
+
+### Chạy
+
+```powershell
+# chạy nền mỗi khi đăng nhập Windows (Task Scheduler)
+powershell -ExecutionPolicy Bypass -File collector\install_task.ps1
+# gỡ
+Unregister-ScheduledTask -TaskName 'BusDelay Collector' -Confirm:$false
+# chạy tay để thử
+py collector\collector.py --root D:\bus_data
+# test
+cd collector; py -m unittest test_collector
+```
+
+Máy ngủ hoặc tắt thì không thu được dữ liệu giai đoạn đó.
