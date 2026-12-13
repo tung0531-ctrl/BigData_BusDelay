@@ -65,6 +65,20 @@ sh infra/k8s/mc.sh ls m                 # chạy lệnh mc bất kỳ trong cụ
 
 Đã thử (13/12/2026): ghi một file, xóa pod MinIO, đọc lại được sau khi pod lên lại; mở được giao diện web từ Windows. RAM lúc rảnh ~56 MiB.
 
+## TimescaleDB (`timescale/timescaledb:2.32.3-pg17`)
+
+```sh
+sh infra/k8s/secrets.sh                 # thêm Secret timescaledb (mật khẩu postgres, busdelay, airflow)
+kubectl apply -f infra/k8s/timescaledb.yaml
+```
+
+- Trong cụm: `timescaledb.busdelay.svc:5432`. Hai database: `busdelay` (chủ là tài khoản `busdelay`, đã bật extension timescaledb) và `airflow` (chủ là tài khoản `airflow`, metadata của Airflow).
+- Lần đầu khởi động, script trong ConfigMap `timescaledb-init` tạo tài khoản và database; các lần sau không chạy lại.
+- Giới hạn pod 1 GiB; `timescaledb-tune` tự đặt `shared_buffers=256MB`, `max_connections=25`.
+- Bảng, hypertable và chính sách giữ dữ liệu (chi tiết 4 tuần) tạo cùng job Spark.
+
+Đã thử (13/12/2026): đăng nhập bằng mật khẩu cả hai tài khoản; ghi 1.000 dòng vào hypertable, xóa pod, đọc lại đủ 1.000 dòng. RAM lúc rảnh ~38 MiB.
+
 ## Dùng hằng ngày
 
 WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`.

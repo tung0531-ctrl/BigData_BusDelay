@@ -1,0 +1,79 @@
+# TimescaleDB (PostgreSQL 17): dữ liệu nóng, bảng báo cáo cho Grafana, và metadata của Airflow (database riêng).
+# Mật khẩu lấy từ Secret timescaledb (tạo bằng infra/k8s/secrets.sh).
+# Bảng, hypertable và chính sách giữ dữ liệu (chi tiết 4 tuần) tạo cùng job Spark, không ở đây.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: timescaledb-init
+  namespace: busdelay
+data:
+  # Chỉ chạy một lần, khi ổ dữ liệu còn trống
+  10-busdelay.sh: |
+    #!/bin/sh
+    set -e
+    psql -v ON_ERROR_STOP=1 --username postgres <<SQL
+    CREATE ROLE busdelay LOGIN PASSWORD '$BUSDELAY_DB_PASSWORD';
+    CREATE ROLE airflow LOGIN PASSWORD '$AIRFLOW_DB_PASSWORD';
+    CREATE DATABASE busdelay OWNER busdelay;
+    CREATE DATABASE airflow OWNER airflow;
+    SQL
+    psql -v ON_ERROR_STOP=1 --username postgres --dbname busdelay -c "CREATE EXTENSION IF NOT EXISTS timescaledb;"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: timescaledb             # trong cụm: timescaledb.busdelay.svc:5432
+  namespace: busdelay
+spec:
+  selector: {app: timescaledb}
+  ports:
+  - {name: postgres, port: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: timescaledb
+  namespace: busdelay
+spec:
+  serviceName: timescaledb
+  replicas: 1
+  selector:
+    matchLabels: {app: timescaledb}
+  template:
+    metadata:
+      labels: {app: timescaledb}
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: timescaledb
+        image: timescale/timescaledb:2.32.3-pg17
+        env:
+        - name: POSTGRES_PASSWORD
+          valueFrom: {secretKeyRef: {name: timescaledb, key: POSTGRES_PASSWORD}}
+        - name: BUSDELAY_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: timescaledb, key: BUSDELAY_DB_PASSWORD}}
+        - name: AIRFLOW_DB_PASSWORD
+          valueFrom: {secretKeyRef: {name: timescaledb, key: AIRFLOW_DB_PASSWORD}}
+        - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+        - {name: TS_TUNE_MEMORY, value: 1GB}     # timescaledb-tune chỉnh cấu hình theo giới hạn RAM của pod
+        - {name: TS_TUNE_NUM_CPUS, value: "2"}
+        ports:
+        - {name: postgres, containerPort: 5432}
+        readinessProbe:
+          exec: {command: [pg_isready, -U, postgres]}
+          periodSeconds: 5
+        resources:
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 1Gi}
+        volumeMounts:
+        - {name: data, mountPath: /var/lib/postgresql/data}
+        - {name: init, mountPath: /docker-entrypoint-initdb.d/10-busdelay.sh, subPath: 10-busdelay.sh}
+      volumes:
+      - name: init
+        configMap: {name: timescaledb-init}
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: local-path
+      resources: {requests: {storage: 20Gi}}
