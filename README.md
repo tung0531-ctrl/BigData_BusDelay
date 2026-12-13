@@ -24,7 +24,10 @@ Khoảng 20 giây một lần, tải [VehiclePositions](https://cdn.mbta.com/rea
 - Chỉ giữ xe buýt (route_type = 3 trong GTFS Static; danh sách tuyến tự cập nhật khi MBTA đổi bản).
 - Bỏ bản tin trùng theo mã xe/mã chuyến + timestamp.
 - TripUpdates chỉ giữ đến trạm thứ 3 còn giờ dự đoán (trạm SKIPPED xen giữa vẫn giữ). Cứ 5 phút lưu thêm một bản đầy đủ.
-- Lỗi mạng thì ghi log và thử lại, không dừng. Ổ còn dưới 5 GB thì tạm ngừng ghi.
+- Lỗi mạng thì ghi log và thử lại, không dừng: mạng treo quá 15 giây thì bỏ lượt đó; hai feed tải độc lập; chỉ nghỉ lâu khi cả hai feed lỗi liên tiếp từ 3 lượt. Ổ còn dưới 5 GB thì tạm ngừng ghi.
+- ETag của GTFS lưu ở `bus_routes.json.etag.json`, nên khởi động lại không tải lại file ~37 MB (tải lại giành băng thông với feed chính).
+
+Bật/tắt cụm theo phiên: xem [infra/README.md](infra/README.md#dùng-hằng-ngày-bậttắt-theo-phiên).
 
 Dữ liệu ghi theo giờ UTC, mỗi dòng là `{"fetched_at", "feed_ts", "entity"}` với `entity` giữ nguyên bản tin gốc:
 
