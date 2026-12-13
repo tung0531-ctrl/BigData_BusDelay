@@ -31,6 +31,8 @@ Cụm Kubernetes một node chạy trong WSL2 trên laptop Windows. Mọi dữ l
 
 ## Dùng hằng ngày
 
+WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`.
+
 ```powershell
 wsl -d Ubuntu-24.04 -u root -- kubectl get pods -A   # xem cụm
 wsl --shutdown                                         # tắt hẳn WSL2, trả RAM cho Windows
