@@ -1,0 +1,38 @@
+# Hiệu suất hạ tầng và nhật ký tối ưu
+
+Ghi ngắn các lần tối ưu đáng kể, kèm số đo trước/sau, để dùng cho báo cáo dự án. Máy chạy: laptop 8 nhân / 16 GB RAM, cụm k3s một node trong WSL2 (trần 10 GB RAM). **Có thay đổi lớn về hiệu suất thì thêm một dòng vào mục 2.**
+
+## 1. Số liệu nền (đo 13–14/12/2026)
+
+| Thành phần | Số đo |
+|---|---|
+| Dữ liệu vào | ~410 xe buýt; ~20–50 bản tin/giây; bộ thu ghi ~0,2 GB/ngày (gzip) |
+| Kafka 3 node (KRaft) | 15.401 bản tin/giây (1 KB, acks=all, 3 bản sao); RAM ~1,3–1,4 GB tổng; tắt node leader khi đang gửi: nhận đủ 200/200 |
+| Spark Streaming (1 executor) | dữ liệu trong TimescaleDB chậm ~35 giây so với thực tế; xử lý dồn tồn ~30 lần thời gian thực (8 giờ dữ liệu trong 16,5 phút) |
+| Spark, thông lượng tối đa (`spark/bench.sh`) | 1 executor ~10.000 bản tin/giây; 2 executor ~13.900 (+39%); 3 executor ~13.900 (bão hòa: 3 partition/topic, 8 nhân dùng chung) |
+| RAM theo phiên (WSL2) | realtime ~6,7 GB; batch ~3,1 GB lúc rảnh (+2,5–4 GB khi chạy job Spark); off: trả hết cho Windows |
+| Bật phiên | realtime 35–55 giây; batch ~90 giây |
+| Độ chính xác | giờ theo lịch khớp MBTA V3 API 33/33 chuyến; độ trễ thực tế ước lượng lệch trung vị 10 giây so với lúc xe báo dừng tại trạm |
+
+## 2. Nhật ký tối ưu
+
+| Ngày | Thành phần | Vấn đề | Thay đổi | Trước → Sau |
+|---|---|---|---|---|
+| 13/12 | Bộ thu dữ liệu | Lưu TripUpdates đầy đủ quá nặng | Chỉ giữ 3 trạm kế tiếp mỗi lượt; bản đầy đủ chỉ 5 phút/lần | ~0,7 GB → ~0,12 GB/ngày cho TripUpdates (giảm ~6 lần) |
+| 13/12 | Bộ thu dữ liệu | Mạng chập chờn: 28 lần treo/3 giờ, mỗi lần mất ~100 giây | Bỏ lượt treo sau 15 giây (trước 60), hai feed tải độc lập, chỉ nghỉ khi lỗi liên tiếp; lưu ETag để không tải lại GTFS 37 MB mỗi lần khởi động | 452/~540 lượt (mất ~16%) → 965/965 lượt, 0 lỗi |
+| 13/12 | Kafka | Cân nhắc giảm còn 2 node để tiết kiệm RAM | Giữ 3 node: 2 node thì mất 1 node là cụm dừng | Tiết kiệm được chỉ ~0,3–0,6 GB, không đáng đổi lấy khả năng chịu lỗi |
+| 13/12 | Lưu trữ | CSV chiếm nhiều chỗ, đọc chậm | Chuyển sang Parquet (nén snappy) | Lịch GTFS: 228 MB → 36 MB; lịch sử bus 2025–2026: ~6 GB CSV → 577 MB |
+| 13/12 | Phiên làm việc | Tắt phiên nhưng máy ảo WSL2 vẫn giữ ~3 GB RAM | `wsl --shutdown` thay cho `--terminate` | Còn 3 GB → trả hết ngay |
+| 13/12 | Spark: nạp GTFS | Driver hết RAM khi đọc file 230 MB vào bộ nhớ | Đi qua đĩa tạm, Hadoop đọc dần từ đĩa lên MinIO | OOMKilled → chạy xong trong 1,5 GiB |
+| 13/12 | Spark Streaming | Broadcast bảng lịch ~1 triệu dòng bị dựng lại ở mọi lô | Chia sẵn bảng lịch theo khóa ghép, giữ trong bộ nhớ executor, tắt broadcast | Executor hết RAM, bị thay 3 lần/3 phút, driver 2,4 GB → không khởi động lại, driver ~1,5 GB |
+| 13/12 | Grafana 13 | Khởi động ăn >3 nhân CPU, hết 512 MiB, không phản hồi | Ổ dữ liệu riêng (không chạy lại bước chuyển đổi database), tắt tự tải plugin, giới hạn 1 GiB | >3 nhân → ~0,01 nhân lúc rảnh; ~250–310 MiB |
+| 14/12 | Spark Streaming | Tính cả chuyến sắp chạy, số liệu lệch với dashboard | Nối bán phần với luồng vị trí xe theo `trip_id` | `delay_event` bớt ~16% dòng thừa; mọi số liệu cùng một cách tính |
+| 14/12 | TimescaleDB | Chỉ có độ trễ dự đoán | Thêm `stop_arrival` (continuous aggregate): độ trễ thực tế ước lượng | Dự đoán 25,7% trễ > 5 phút, thực tế 30,4%: dự đoán của MBTA hơi lạc quan |
+| 14/12 | Spark Batch | Spark tự broadcast bảng lớn, driver hết RAM | Tắt broadcast tự động trong job nặng; `submit.sh` chỉnh được RAM driver | OOMKilled → chạy xong |
+
+## 3. Bài học chung
+
+- Bảng lớn (~1 triệu dòng) không nên broadcast, nhất là trong streaming: chia sẵn theo khóa và giữ trong bộ nhớ executor.
+- File lớn đi qua đĩa tạm, không đọc cả file vào RAM của driver.
+- Đặt giới hạn RAM cho từng pod: thiếu RAM thì chỉ pod đó khởi động lại, không làm treo cả WSL2.
+- Trên một máy 8 nhân, thêm executor chỉ có lợi đến 2; muốn mở rộng tiếp cần thêm partition Kafka và thêm máy.

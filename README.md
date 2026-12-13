@@ -21,6 +21,16 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | Airflow (5 DAG), Spark Batch phân tích lịch sử (`airflow/`, `spark/`) | Xong |
 | Cảnh báo | Chưa làm (chờ chốt ngưỡng) |
 
+## Tài liệu
+
+- [docs/bao_cao_bus_delay_v2.docx](docs/bao_cao_bus_delay_v2.docx): báo cáo thiết kế hệ thống (v2).
+- [infra/README.md](infra/README.md): dựng lại toàn bộ hạ tầng, cách dùng từng thành phần, số liệu đã thử.
+- [docs/HIEU_SUAT.md](docs/HIEU_SUAT.md): hiệu suất hạ tầng và nhật ký các lần tối ưu (số đo trước/sau).
+
+## Mật khẩu
+
+Mọi mật khẩu nằm trong `infra/secrets.local.env`, file này **không có trong repo** (đã chặn bằng `.gitignore`). Máy mới thì tự tạo file đó với các khóa: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `POSTGRES_PASSWORD`, `BUSDELAY_DB_PASSWORD`, `AIRFLOW_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_FERNET_KEY` (32 byte, base64 urlsafe), `AIRFLOW_API_SECRET`, `AIRFLOW_JWT_SECRET`; rồi chạy `sh infra/k8s/secrets.sh`.
+
 ## Bộ thu dữ liệu
 
 Khoảng 20 giây một lần, tải [VehiclePositions](https://cdn.mbta.com/realtime/VehiclePositions.json) và [TripUpdates](https://cdn.mbta.com/realtime/TripUpdates.json):
