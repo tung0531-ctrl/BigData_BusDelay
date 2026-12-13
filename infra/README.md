@@ -179,6 +179,8 @@ sh infra/airflow/install.sh             # cài/cập nhật (cần helm trong WS
 
 Không bật catchup: mỗi lần chạy tự bù phần bị lỡ (thời tiết lấy 2 ngày, chép TripUpdates đồng bộ cả thư mục, GTFS/lịch sử lấy bản mới nhất).
 
+Đã thử (13–14/12): cả 5 DAG chạy thành công và tự chạy theo lịch; nạp lịch sử 2025–2026 (~25,8 triệu điểm đo theo lịch, 23 tháng; Parquet 577 MB + ZIP 720 MB) và thời tiết 709 ngày; 7 bảng `report_*` có dữ liệu, dashboard báo cáo hiển thị đủ 7 panel. Trong lúc job phân tích ghi đè, bảng `report_*` trống vài giây (Grafana có thể hiện "No data" đúng lúc đó).
+
 Sự cố đã gặp khi cài (13/12): chart đòi ổ log ReadWriteMany (local-path không có) → dùng ổ `airflow-logs-rwo` tự tạo; job tạo bảng metadata chạy dạng Helm hook chờ lẫn nhau với `helm --wait` → tắt `useHelmHooks`; Helm cần `KUBECONFIG=/etc/rancher/k3s/k3s.yaml`.
 
 ## Dùng hằng ngày: bật/tắt theo phiên
@@ -197,6 +199,7 @@ powershell -ExecutionPolicy Bypass -File infra\session.ps1 status     # không l
 - Phần đặt số pod nằm ở [session.sh](session.sh): thành phần chưa triển khai thì bỏ qua; khi thêm Spark, Airflow, Grafana thì thêm vào danh sách của từng phiên.
 - Bộ thu dữ liệu chạy độc lập trên Windows, không bị ảnh hưởng.
 
+Đã thử (14/12/2026, có Airflow): batch → realtime 51 giây (Airflow tắt), realtime → batch 92 giây; phiên batch ~3,1 GB RAM trong WSL2.
 Đã thử (13/12/2026): batch (RAM WSL2 ~1,4 GB) → realtime sẵn sàng sau 55 giây, forwarder gửi bù 217.610 bản tin, connector chạy lại; off → Windows lấy lại RAM ngay; off → realtime sẵn sàng sau 35 giây. Phiên realtime: ~3 GB RAM trong WSL2.
 
 WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`. Khi WSL2 bật lại, mọi pod tự khởi động lại và chạy tiếp (đã thấy 13/12: Kafka, MinIO, TimescaleDB, forwarder, connect đều tự hồi phục; mất vài phút).
