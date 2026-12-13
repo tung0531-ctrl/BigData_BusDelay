@@ -1,0 +1,111 @@
+# Kafka Connect (1 worker, chế độ distributed) + plugin Confluent S3 Sink 12.1.16: chép mọi bản tin sang MinIO dạng Parquet.
+# Dùng lại image apache/kafka (có sẵn connect-distributed.sh). Plugin tải một lần vào ổ connect-plugins,
+# kiểm tra SHA-256 trước khi giải nén. Đăng ký connector: sh infra/k8s/connect-register.sh
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: connect-config
+  namespace: busdelay
+data:
+  connect-distributed.properties: |
+    bootstrap.servers=kafka.busdelay.svc:9092
+    group.id=busdelay-connect
+    config.storage.topic=_connect-configs
+    offset.storage.topic=_connect-offsets
+    status.storage.topic=_connect-status
+    config.storage.replication.factor=3
+    offset.storage.replication.factor=3
+    status.storage.replication.factor=3
+    key.converter=org.apache.kafka.connect.storage.StringConverter
+    # JSON kèm khai báo cấu trúc (schema + payload): ghi được Parquet mà không cần Schema Registry
+    value.converter=org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable=true
+    plugin.path=/plugins
+    listeners=http://0.0.0.0:8083
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: connect-plugins
+  namespace: busdelay
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: connect                 # REST API: http://connect.busdelay.svc:8083
+  namespace: busdelay
+spec:
+  selector: {app: connect}
+  ports:
+  - {name: rest, port: 8083}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connect
+  namespace: busdelay
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: connect}
+  template:
+    metadata:
+      labels: {app: connect}
+    spec:
+      initContainers:
+      - name: plugins
+        image: python:3.13-slim
+        env:
+        - {name: URL, value: "https://hub-downloads.confluent.io/api/plugins/confluentinc/kafka-connect-s3/versions/12.1.16/confluentinc-kafka-connect-s3-12.1.16.zip"}
+        - {name: SHA256, value: 53442ec54558901395ae83e1eb1ae1874c7f25b4262a12a469315202e7acd61d}
+        command: [python, -c]
+        args:
+        - |
+          import hashlib, os, urllib.request, zipfile
+          if os.path.isdir("/plugins/confluentinc-kafka-connect-s3-12.1.16"):
+              print("plugin đã có")  # các lần khởi động sau: không tải lại
+          else:
+              urllib.request.urlretrieve(os.environ["URL"], "/tmp/p.zip")
+              got = hashlib.sha256(open("/tmp/p.zip", "rb").read()).hexdigest()
+              assert got == os.environ["SHA256"], "sai SHA-256: " + got
+              zipfile.ZipFile("/tmp/p.zip").extractall("/plugins")
+              print("đã cài plugin")
+        volumeMounts: [{name: plugins, mountPath: /plugins}]
+      containers:
+      - name: connect
+        image: apache/kafka:4.3.2
+        command: [sh, -c]
+        # địa chỉ REST quảng bá là IP của pod
+        args:
+        - cp /config/connect-distributed.properties /tmp/connect.properties &&
+          echo "rest.advertised.host.name=$(hostname -i)" >> /tmp/connect.properties &&
+          exec /opt/kafka/bin/connect-distributed.sh /tmp/connect.properties
+        env:
+        - {name: KAFKA_HEAP_OPTS, value: "-Xms256m -Xmx640m"}
+        # tài khoản MinIO cho plugin S3 (chuỗi tìm khóa mặc định của AWS SDK đọc hai biến này)
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_USER}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_PASSWORD}}
+        ports:
+        - {name: rest, containerPort: 8083}
+        readinessProbe:
+          httpGet: {path: /connectors, port: 8083}
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        resources:
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 1Gi}
+        volumeMounts:
+        - {name: config, mountPath: /config}
+        - {name: plugins, mountPath: /plugins}
+      volumes:
+      - name: config
+        configMap: {name: connect-config}
+      - name: plugins
+        persistentVolumeClaim: {claimName: connect-plugins}

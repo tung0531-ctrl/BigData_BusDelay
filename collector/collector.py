@@ -127,22 +127,28 @@ def append_records(root, name, entities, feed_ts, now):
         os.fsync(f.fileno())
 
 
-def read_records(path):
-    """Đọc lại một file đã thu. Bỏ qua khối cuối bị cắt dở (máy tắt giữa lúc ghi)."""
-    with open(path, "rb") as f:
-        data = f.read()
-    out = []
-    while data:
+def complete_lines(data):
+    """Giải nén các khối gzip đã ghi xong. Trả về (các dòng, số byte đã dùng).
+    Khối cuối chưa ghi xong (hoặc bị cắt dở khi máy tắt) không được tính."""
+    lines, used = [], 0
+    while used < len(data):
         d = zlib.decompressobj(31)  # 31 = định dạng gzip
         try:
-            chunk = d.decompress(data)
+            chunk = d.decompress(data[used:])
         except zlib.error:
             break
         if not d.eof:
-            break  # khối cuối bị cắt dở
-        out.extend(json.loads(x) for x in chunk.splitlines() if x)
-        data = d.unused_data
-    return out
+            break
+        lines.extend(x for x in chunk.splitlines() if x)
+        used = len(data) - len(d.unused_data)
+    return lines, used
+
+
+def read_records(path):
+    """Đọc lại một file đã thu. Bỏ qua khối cuối bị cắt dở (máy tắt giữa lúc ghi)."""
+    with open(path, "rb") as f:
+        lines, _ = complete_lines(f.read())
+    return [json.loads(x) for x in lines]
 
 
 def lock_single_instance(root):

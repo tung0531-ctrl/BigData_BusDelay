@@ -1,0 +1,55 @@
+# Forwarder: đọc file của bộ thu (D:\bus_data, qua /mnt/d trong WSL) và gửi vào Kafka.
+# Code nằm trong ConfigMap forwarder-code; triển khai bằng forwarder/deploy.sh (tạo ConfigMap rồi apply file này).
+# Không đóng gói image riêng (không dùng Docker): initContainer cài confluent-kafka vào thư mục tạm của pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forwarder-state         # offsets.json: đã gửi tới đâu trong từng file
+  namespace: busdelay
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forwarder
+  namespace: busdelay
+spec:
+  replicas: 1
+  strategy: {type: Recreate}      # không bao giờ chạy 2 bản cùng lúc (cùng một offsets.json)
+  selector:
+    matchLabels: {app: forwarder}
+  template:
+    metadata:
+      labels: {app: forwarder}
+    spec:
+      initContainers:
+      - name: deps
+        image: python:3.13-slim
+        command: [pip, install, --quiet, --no-cache-dir, --target, /deps, confluent-kafka==2.16.2]
+        volumeMounts: [{name: deps, mountPath: /deps}]
+      containers:
+      - name: forwarder
+        image: python:3.13-slim
+        command: [python, -u, /code/forwarder.py]
+        env:
+        - {name: PYTHONPATH, value: "/deps:/code"}
+        resources:
+          requests: {cpu: 20m, memory: 64Mi}
+          limits: {memory: 256Mi}
+        volumeMounts:
+        - {name: code, mountPath: /code}
+        - {name: deps, mountPath: /deps}
+        - {name: data, mountPath: /data, readOnly: true}
+        - {name: state, mountPath: /state}
+      volumes:
+      - name: code
+        configMap: {name: forwarder-code}
+      - name: deps
+        emptyDir: {}
+      - name: data
+        hostPath: {path: /mnt/d/bus_data, type: Directory}
+      - name: state
+        persistentVolumeClaim: {claimName: forwarder-state}

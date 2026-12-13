@@ -79,9 +79,42 @@ kubectl apply -f infra/k8s/timescaledb.yaml
 
 Đã thử (13/12/2026): đăng nhập bằng mật khẩu cả hai tài khoản; ghi 1.000 dòng vào hypertable, xóa pod, đọc lại đủ 1.000 dòng. RAM lúc rảnh ~38 MiB.
 
+## Forwarder: đưa dữ liệu thu được vào Kafka
+
+Pod `forwarder` đọc file do bộ thu ghi (`D:\bus_data`, gắn vào pod qua `/mnt/d/bus_data`, chỉ đọc) và gửi vào topic `vehicle_positions`, `trip_updates`. Code ở [../forwarder/](../forwarder/), nạp vào pod qua ConfigMap; thư viện `confluent-kafka==2.16.2` cài lúc pod khởi động (không cần đóng gói image).
+
+```sh
+sh forwarder/deploy.sh                  # cập nhật code + khởi động lại pod
+```
+
+- Ghi nhớ vị trí đã gửi của từng file (`offsets.json` trên ổ riêng của pod): khởi động lại không gửi lại từ đầu; có thể trùng vài bản tin nếu pod tắt đúng lúc giữa gửi và lưu.
+- Lần đầu chạy (ổ trống) gửi toàn bộ dữ liệu đã thu: đó cũng là cách phát lại.
+- Bản tin là JSON kèm khai báo cấu trúc: `fetched_at`, `feed_ts`, `event_ts` (ms), `entity_key`, `entity` (bản tin gốc dạng chuỗi JSON). Dòng hỏng gửi sang `dead_letter`.
+- Bản TripUpdates đầy đủ mỗi 5 phút (`raw/trip_updates_full`) **chưa gửi** vào Kafka; vẫn nằm ở `D:\bus_data`.
+
+Đã thử (13/12/2026): lần đầu gửi 55.829 bản tin cũ trong ~2 giây; sau đó ~550 bản tin mỗi 20 giây; số gửi khớp số trong Kafka. RAM ~30–50 MiB.
+
+## Kafka Connect: chép Kafka sang MinIO dạng Parquet
+
+Deployment `connect` dùng lại image `apache/kafka:4.3.2` (`connect-distributed.sh`), plugin **Confluent S3 Sink 12.1.16** tải một lần vào ổ `connect-plugins` (kiểm tra SHA-256). Cấu hình connector: [k8s/connect-s3-raw.json](k8s/connect-s3-raw.json).
+
+```sh
+kubectl apply -f infra/k8s/kafka-connect.yaml
+kubectl -n busdelay rollout status deployment/connect
+sh infra/k8s/connect-register.sh        # đăng ký/cập nhật connector s3-raw, in trạng thái
+```
+
+- File ra: MinIO `raw/topics/<topic>/date=YYYY-MM-DD/hour=HH/*.snappy.parquet`, chia theo giờ UTC của `fetched_at` (nên dữ liệu phát lại vẫn vào đúng giờ thu).
+- Một file mới khi đủ 20.000 bản tin hoặc sau 10 phút; dữ liệu 10 phút gần nhất chưa có trong MinIO.
+- Dùng tài khoản gốc MinIO (Secret `minio-root`) cho plugin.
+- Nén snappy (thư viện Parquet trong plugin là bản cũ, không dùng zstd).
+- Cấu hình connector lưu trong Kafka (`_connect-configs`): khởi động lại pod thì connector tự chạy tiếp.
+
+Đã thử (13/12/2026): đọc lại bằng pyarrow đúng 5 cột + `date`, `hour`; có ~0,2% bản tin trùng do bộ thu khởi động lại (Spark sẽ bỏ trùng); xóa pod `connect` thì connector tự chạy lại.
+
 ## Dùng hằng ngày
 
-WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`.
+WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`. Khi WSL2 bật lại, mọi pod tự khởi động lại và chạy tiếp (đã thấy 13/12: Kafka, MinIO, TimescaleDB, forwarder, connect đều tự hồi phục; mất vài phút).
 
 ```powershell
 wsl -d Ubuntu-24.04 -u root -- kubectl get pods -A   # xem cụm

@@ -13,7 +13,9 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | Kafka 3 node KRaft (`infra/k8s/`) | Xong, đã thử chịu lỗi |
 | MinIO (`infra/k8s/`) | Xong, đã thử lưu bền |
 | TimescaleDB (`infra/k8s/`) | Xong, đã thử lưu bền |
-| Kafka Connect, Spark, Airflow, Grafana | Chưa làm |
+| Forwarder: dữ liệu thu → Kafka (`forwarder/`) | Xong, đang chạy |
+| Kafka Connect: Kafka → MinIO Parquet (`infra/k8s/`) | Xong, đang chạy |
+| Spark, Airflow, Grafana | Chưa làm |
 
 ## Bộ thu dữ liệu
 
