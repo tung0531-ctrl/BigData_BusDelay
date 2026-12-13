@@ -89,7 +89,7 @@
   {
    "id": 2,
    "type": "stat",
-   "title": "Xe đang trễ trên 5 phút",
+   "title": "Xe đang trễ trên 5 phút (dự đoán)",
    "description": "Xe đang chạy (có vị trí trong 5 phút) mà chuyến hiện tại trễ trên 5 phút tại trạm kế tiếp.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
@@ -141,7 +141,7 @@
   {
    "id": 3,
    "type": "stat",
-   "title": "Tỷ lệ xe trễ",
+   "title": "Tỷ lệ xe trễ (dự đoán)",
    "description": "Trên số xe đang chạy có độ trễ.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
@@ -613,6 +613,107 @@
       ]
      }
     ]
+   }
+  },
+  {
+   "id": 10,
+   "type": "stat",
+   "title": "Đến trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
+   "description": "Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 30,
+    "w": 6,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select 100.0 * avg((delay_sec > 300)::int) as \"Tỷ lệ\" from stop_arrival where observed_at > now() - interval '1 hour'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "red"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center"
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)",
+   "description": "Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 30,
+    "w": 18,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as \"Dự đoán tại trạm kế tiếp (phút)\"\nfrom delay_event where $__timeFilter(ts) group by 1 order by 1"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select time_bucket('5 minutes', arrival_ts) as time, avg(delay_sec) / 60.0 as \"Thực tế khi đến trạm (phút)\"\nfrom stop_arrival where $__timeFilter(arrival_ts) group by 1 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 1
+     }
+    },
+    "overrides": []
    }
   }
  ],

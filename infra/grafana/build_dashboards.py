@@ -77,10 +77,10 @@ realtime = dashboard("busdelay-realtime", "Xe buýt MBTA – thời gian thực"
     stat(1, "Xe đang hoạt động", 0, """
 select count(distinct vehicle_id) as "Xe" from vehicle_position where ts > now() - interval '5 minutes'""",
          desc="Xe có vị trí mới trong 5 phút gần nhất."),
-    stat(2, "Xe đang trễ trên 5 phút", 6, f"""
+    stat(2, "Xe đang trễ trên 5 phút (dự đoán)", 6, f"""
 with {RUNNING} select count(*) filter (where delay_sec > 300) as "Xe" from r""", color="orange",
          desc="Xe đang chạy (có vị trí trong 5 phút) mà chuyến hiện tại trễ trên 5 phút tại trạm kế tiếp."),
-    stat(3, "Tỷ lệ xe trễ", 12, f"""
+    stat(3, "Tỷ lệ xe trễ (dự đoán)", 12, f"""
 with {RUNNING}
 select 100.0 * count(*) filter (where delay_sec > 300) / nullif(count(*), 0) as "Tỷ lệ" from r""",
          unit="percent", color="orange", desc="Trên số xe đang chạy có độ trễ."),
@@ -138,6 +138,24 @@ from route_delay_1m where route_id = '$route' and $__timeFilter(bucket) order by
               {"matcher": {"id": "byName", "options": "Số chuyến"},
                "properties": [{"id": "custom.axisPlacement", "value": "right"},
                               {"id": "custom.drawStyle", "value": "bars"}, {"id": "custom.fillOpacity", "value": 20}]}]}),
+    # Độ trễ thực tế (ước lượng) khi đến trạm, từ bảng stop_arrival: bản dự đoán cuối khi xe còn cách trạm <= 60 giây.
+    # Đã kiểm chứng với STOPPED_AT (14/12): lệch trung vị 10 giây, 94% lệch dưới 1 phút.
+    stat(10, "Đến trạm trễ trên 5 phút (thực tế, 1 giờ qua)", 0, """
+select 100.0 * avg((delay_sec > 300)::int) as "Tỷ lệ" from stop_arrival where observed_at > now() - interval '1 hour'""",
+         unit="percent", color="red",
+         desc="Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán "
+              "cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).")
+    | {"gridPos": {"x": 0, "y": 30, "w": 6, "h": 9}},
+    panel(11, "timeseries", "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)", 6, 30, 18, 9, """
+select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as "Dự đoán tại trạm kế tiếp (phút)"
+from delay_event where $__timeFilter(ts) group by 1 order by 1""", fmt="time_series",
+          desc="Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",
+          fieldConfig={"defaults": {"unit": "none", "custom": {"lineWidth": 1}}, "overrides": []})
+    | {"targets": [
+        target("""select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as "Dự đoán tại trạm kế tiếp (phút)"
+from delay_event where $__timeFilter(ts) group by 1 order by 1""", "time_series"),
+        dict(target("""select time_bucket('5 minutes', arrival_ts) as time, avg(delay_sec) / 60.0 as "Thực tế khi đến trạm (phút)"
+from stop_arrival where $__timeFilter(arrival_ts) group by 1 order by 1""", "time_series"), refId="B")]},
 ], "now-3h", "30s", [route_variable()])
 
 # ---------- Dashboard 2: phát lại hành trình ----------

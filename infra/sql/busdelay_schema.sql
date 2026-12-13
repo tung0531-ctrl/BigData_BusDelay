@@ -68,6 +68,28 @@ SELECT add_continuous_aggregate_policy('route_delay_1h',
   start_offset => INTERVAL '3 days', end_offset => INTERVAL '1 hour',
   schedule_interval => INTERVAL '30 minutes', if_not_exists => TRUE);
 
+-- Độ trễ THỰC TẾ (ước lượng) khi xe đến trạm. delay_event là độ trễ DỰ ĐOÁN tại trạm kế tiếp; feed của MBTA không có
+-- giờ đến thực tế, nên lấy bản dự đoán CUỐI CÙNG được đưa ra khi xe còn cách trạm không quá 60 giây làm giờ đến.
+-- Mỗi chuyến tại mỗi trạm một dòng; giữ lâu dài. Kiểm chứng với lúc xe báo STOPPED_AT (ghi chú triển khai).
+CREATE MATERIALIZED VIEW IF NOT EXISTS stop_arrival WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+SELECT time_bucket(INTERVAL '1 day', ts) AS day,
+       trip_id,
+       stop_sequence,
+       last(route_id, ts)     AS route_id,
+       last(vehicle_id, ts)   AS vehicle_id,
+       last(stop_id, ts)      AS stop_id,
+       last(scheduled_ts, ts) AS scheduled_ts,
+       last(predicted_ts, ts) AS arrival_ts,
+       last(delay_sec, ts)    AS delay_sec,
+       max(ts)                AS observed_at
+FROM delay_event
+WHERE predicted_ts <= ts + INTERVAL '60 seconds'
+GROUP BY 1, 2, 3
+WITH NO DATA;
+SELECT add_continuous_aggregate_policy('stop_arrival',
+  start_offset => INTERVAL '3 days', end_offset => INTERVAL '5 minutes',
+  schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE);
+
 -- Giữ dữ liệu chi tiết 4 tuần (quyết định 13/12). Chính sách nén chưa đặt: chờ chốt mốc thời gian.
 SELECT add_retention_policy('vehicle_position', INTERVAL '4 weeks', if_not_exists => TRUE);
 SELECT add_retention_policy('delay_event', INTERVAL '4 weeks', if_not_exists => TRUE);

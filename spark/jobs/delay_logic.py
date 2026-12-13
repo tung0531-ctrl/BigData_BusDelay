@@ -84,6 +84,18 @@ def trip_delays(raw, stop_times):
     ).where(F.col("delay_sec").isNotNull())
 
 
+def current_trips(delays, positions):
+    """Chỉ giữ độ trễ của chuyến xe ĐANG CHẠY: có vị trí xe trên đúng chuyến đó trong khoảng [ts - 90 giây, ts + 30 giây].
+    TripUpdates có cả các chuyến sắp chạy đã gán xe; bỏ chúng để thống nhất với dashboard (một xe một chuyến).
+    Nối bán phần (leftsemi) theo trip_id: không nhân bản dòng, không cần mã xe (TripUpdates hay thiếu mã xe).
+    Khi chạy streaming, cả hai phía phải có watermark trên ts."""
+    p = positions.select(F.col("trip_id").alias("p_trip_id"), F.col("ts").alias("p_ts"))
+    cond = ((delays.trip_id == p.p_trip_id)
+            & (p.p_ts >= delays.ts - F.expr("INTERVAL 90 SECONDS"))
+            & (p.p_ts <= delays.ts + F.expr("INTERVAL 30 SECONDS")))
+    return delays.join(p, cond, "leftsemi")
+
+
 def route_minute(delays):
     """Mỗi phút: độ trễ mới nhất của từng chuyến, rồi gộp theo tuyến. Cần watermark trên ts khi chạy streaming."""
     per_trip = (delays.groupBy(F.window("ts", "1 minute"), "route_id", "trip_id")

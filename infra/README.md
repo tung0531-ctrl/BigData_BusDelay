@@ -130,6 +130,10 @@ kubectl apply -f infra/k8s/spark-streaming.yaml   # job streaming (session.ps1 r
 - **Lịch chạy** (MinIO `gtfs/published=<thời điểm phát hành>/`): 8 bảng Parquet + ZIP gốc ở `gtfs/zip/`. Bản đang có: `20261211T223039Z` (4.873.375 dòng giờ dừng).
 - **Job streaming** (`stream_delay.py`): đọc 2 topic, bỏ trùng, ghép lịch các chuyến xe buýt của hôm qua/hôm nay/ngày mai (~935 nghìn dòng giờ dừng), lô 20 giây, upsert vào `vehicle_position`, `delay_event`, `route_delay_1m`. Tiến độ lưu ở MinIO `checkpoints/stream_delay/`.
 - Bảng lịch được **chia sẵn theo khóa ghép và giữ trong bộ nhớ executor**, không broadcast: broadcast bị dựng lại ở mọi lô và từng làm executor hết RAM.
+- **Chỉ tính chuyến đang chạy** (từ 14/12): nối bán phần với luồng vị trí xe theo `trip_id` trong khoảng [ts − 90 giây, ts + 30 giây] (`delay_logic.current_trips`). TripUpdates có cả các chuyến sắp chạy đã gán xe; chúng bị loại.
+- **Độ trễ thực tế**: bảng `stop_arrival` trong TimescaleDB (bản dự đoán cuối khi xe còn cách trạm ≤ 60 giây). Kiểm chứng với STOPPED_AT: lệch trung vị 10 giây, 94% lệch dưới 1 phút.
+- Đổi logic streaming mà checkpoint cũ không dùng được nữa: xóa `checkpoints/stream_delay` trong MinIO, làm trống bảng rồi chạy lại (Spark đọc lại Kafka từ đầu, Kafka giữ 3 ngày).
+- `verify_history_timezone.py`: kiểm chứng giờ trong dữ liệu lịch sử MBTA là giờ Boston (14/12: dịch 0 giờ khớp 71%, các độ dịch khác ≤ 15%).
 
 Đã thử (13/12/2026):
 - Job thử: 2 executor đọc được Kafka và Parquet trên MinIO.
@@ -151,7 +155,8 @@ sh infra/grafana/deploy.sh              # nạp nguồn dữ liệu + dashboard,
 - Dashboard là file trong [grafana/dashboards/](grafana/dashboards/), sinh từ [grafana/build_dashboards.py](grafana/build_dashboards.py). Sửa trên giao diện sẽ mất khi Grafana khởi động lại: muốn giữ thì sửa script.
 - **Thời gian thực**: số xe đang chạy, số và tỷ lệ xe trễ trên 5 phút, xe mất tín hiệu, bản đồ xe tô màu theo mức trễ, 10 tuyến trễ nhất, bảng xe trễ nhiều nhất, biểu đồ độ trễ toàn mạng và theo tuyến (biến `Tuyến`). Tự làm mới 30 giây.
   - Các số liệu "đang chạy" chỉ tính **chuyến hiện tại của mỗi xe** (theo vị trí mới nhất), vì TripUpdates có cả chuyến sắp chạy đã gán xe.
-  - Hai biểu đồ theo thời gian lấy từ `route_delay_1m` (Spark), chậm vài phút do watermark và **có tính cả chuyến sắp chạy**.
+  - Hai biểu đồ theo thời gian lấy từ `route_delay_1m` (Spark), chậm vài phút do watermark; từ 14/12 Spark cũng chỉ tính chuyến đang chạy.
+  - Hàng cuối: tỷ lệ đến trạm trễ trên 5 phút (**thực tế**, từ `stop_arrival`) và biểu đồ so độ trễ dự đoán với thực tế. Các ô "xe trễ" phía trên là **dự đoán** tại trạm kế tiếp.
 - **Phát lại hành trình**: chọn tuyến và khoảng thời gian; vệt đường đi (màu nhạt → đậm theo thời gian), bảng chuyến trễ, độ trễ theo phút (kéo chọn để thu hẹp).
 - Có ổ dữ liệu riêng và tắt tự cài plugin: không có hai điều này, Grafana 13 khởi động rất nặng (từng ăn hơn 3 nhân CPU và hết 512 MiB RAM).
 
@@ -182,6 +187,25 @@ Không bật catchup: mỗi lần chạy tự bù phần bị lỡ (thời tiế
 Đã thử (13–14/12): cả 5 DAG chạy thành công và tự chạy theo lịch; nạp lịch sử 2025–2026 (~25,8 triệu điểm đo theo lịch, 23 tháng; Parquet 577 MB + ZIP 720 MB) và thời tiết 709 ngày; 7 bảng `report_*` có dữ liệu, dashboard báo cáo hiển thị đủ 7 panel. Trong lúc job phân tích ghi đè, bảng `report_*` trống vài giây (Grafana có thể hiện "No data" đúng lúc đó).
 
 Sự cố đã gặp khi cài (13/12): chart đòi ổ log ReadWriteMany (local-path không có) → dùng ổ `airflow-logs-rwo` tự tạo; job tạo bảng metadata chạy dạng Helm hook chờ lẫn nhau với `helm --wait` → tắt `useHelmHooks`; Helm cần `KUBECONFIG=/etc/rancher/k3s/k3s.yaml`.
+
+## Kiểm thử tải
+
+```sh
+sh spark/bench.sh "1 2 3"     # trong phiên test: Kafka producer + Spark với 1, 2, 3 executor
+```
+
+`bench_stream.py` chạy đúng logic của job streaming trên toàn bộ dữ liệu trong Kafka, ghi ra sink `noop` để chỉ đo phần xử lý. Job streaming thật được tạm tắt khi đo rồi bật lại.
+
+Kết quả 14/12/2026 (~1,4 triệu bản tin):
+
+| Thử | Thông lượng | RAM |
+|---|---|---|
+| Kafka producer, 200.000 × 1 KB, acks=all, 3 bản sao | 15.401 bản tin/giây (14,7 MB/s) | – |
+| Spark 1 executor | ~10.000 bản tin/giây (138 giây) | driver + executor 3,1 GB |
+| Spark 2 executor | ~13.900 bản tin/giây (100 giây, +39%) | 4,5 GB |
+| Spark 3 executor | ~13.900 bản tin/giây (101 giây, không tăng) | 5,5 GB |
+
+Bão hòa từ 2 executor: mỗi topic chỉ có 3 partition và 8 nhân CPU dùng chung với Kafka, MinIO, TimescaleDB. Tải thật chỉ ~20–50 bản tin/giây, dư khoảng 200–500 lần.
 
 ## Dùng hằng ngày: bật/tắt theo phiên
 

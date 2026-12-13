@@ -82,6 +82,20 @@ p = L.positions(spark.createDataFrame([Row(fetched_at=utc(2026, 12, 11, 1, 0, 5)
 assert (p.vehicle_id, p.route_id, p.lat, p.direction_id, p.ts) == ("y9", "1", 42.3, 1, datetime(2026, 12, 11, 1, 0)), p
 print("positions: OK")
 
+# Chỉ giữ chuyến đang chạy: T1 có vị trí 30 giây trước bản tin -> giữ; T2 có vị trí nhưng 10 phút trước -> bỏ;
+# T6 không có vị trí nào (chuyến sắp chạy) -> bỏ
+d = spark.createDataFrame([
+    (datetime(2026, 12, 11, 0, 40, 0), "T1", 340), (datetime(2026, 12, 10, 5, 50, 0), "T2", 60),
+    (datetime(2026, 12, 10, 15, 0, 0), "T6", 660), (datetime(2026, 12, 11, 0, 40, 0), "T1", 340),
+], "ts timestamp, trip_id string, delay_sec int")
+pos = spark.createDataFrame([
+    (datetime(2026, 12, 11, 0, 39, 30), "T1"), (datetime(2026, 12, 11, 0, 39, 50), "T1"),
+    (datetime(2026, 12, 10, 5, 40, 0), "T2"),
+], "ts timestamp, trip_id string")
+kept = L.current_trips(d, pos).collect()
+assert sorted(r.trip_id for r in kept) == ["T1", "T1"], kept  # 2 dòng vào = 2 dòng ra: không nhân bản theo số vị trí
+print("current_trips: OK")
+
 assert L.service_dates(datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)) == ["20261209", "20261210", "20261211"]
 print("ALL TESTS PASSED")
 spark.stop()

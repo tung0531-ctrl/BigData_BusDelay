@@ -2,8 +2,10 @@
 
 Ba luồng ghi, mỗi lô ~20 giây:
 - vehicle_position: vị trí xe (bỏ trùng theo vehicle_id + ts).
-- delay_event: độ trễ tại trạm kế tiếp (bỏ trùng theo trip_id + ts).
-- route_delay_1m: mỗi phút, độ trễ mới nhất của từng chuyến rồi gộp theo tuyến (có watermark).
+- delay_event: độ trễ dự đoán tại trạm kế tiếp của các chuyến ĐANG CHẠY (bỏ trùng theo trip_id + ts).
+- route_delay_1m: mỗi phút, độ trễ mới nhất của từng chuyến đang chạy rồi gộp theo tuyến (có watermark).
+Chuyến đang chạy = có vị trí xe trên đúng chuyến đó quanh thời điểm bản tin (nối bán phần giữa hai luồng,
+xem delay_logic.current_trips); TripUpdates có cả các chuyến sắp chạy, nay bị loại.
 Ghi bằng upsert qua bảng tạm stg_*, nên chạy lại một lô không sinh dòng trùng.
 Tiến độ (offset Kafka, trạng thái cửa sổ) lưu ở s3a://checkpoints/stream_delay/, khởi động lại thì chạy tiếp.
 Lịch chạy: phiên bản GTFS mới nhất trong MinIO, các chuyến xe buýt của hôm qua/hôm nay/ngày mai (giờ Boston).
@@ -67,7 +69,8 @@ print(f"Lịch chạy: {gtfs}, ngày {dates}, {stop_times.count()} dòng giờ d
 
 pos = (L.positions(read("vehicle_positions")).withWatermark("ts", WATERMARK)
        .dropDuplicatesWithinWatermark(["vehicle_id", "ts"]))
-delays = (L.trip_delays(read("trip_updates"), stop_times).withWatermark("ts", WATERMARK)
+running = L.positions(read("vehicle_positions")).withWatermark("ts", WATERMARK)  # phía phải của phép nối
+delays = (L.current_trips(L.trip_delays(read("trip_updates"), stop_times).withWatermark("ts", WATERMARK), running)
           .dropDuplicatesWithinWatermark(["trip_id", "ts"]))
 
 POS_COLS = ["ts", "vehicle_id", "trip_id", "route_id", "direction_id", "lat", "lon", "bearing", "current_status",

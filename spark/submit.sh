@@ -2,6 +2,7 @@
 # Chạy một job Spark batch một lần (driver là một Job Kubernetes), chờ xong rồi in log driver.
 # Dùng (trong WSL, từ thư mục repo): sh spark/submit.sh <tên_file.py> [tham số...]
 #   SPARK_EXECUTORS=2 sh spark/submit.sh smoke.py
+#   SPARK_DRIVER_MEMORY=1536m DRIVER_POD_LIMIT=2560Mi sh spark/submit.sh <job nặng>.py
 # Airflow sau này tạo pod driver theo cùng mẫu này.
 set -e
 APP=$1; shift
@@ -39,9 +40,10 @@ spec:
           valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_PASSWORD}}
         - name: PGPASSWORD
           valueFrom: {secretKeyRef: {name: timescaledb, key: BUSDELAY_DB_PASSWORD}}
+        - {name: SPARK_DRIVER_MEMORY, value: "${SPARK_DRIVER_MEMORY:-1g}"}
         resources:
           requests: {cpu: 250m, memory: 1Gi}
-          limits: {memory: 1536Mi}
+          limits: {memory: "${DRIVER_POD_LIMIT:-1536Mi}"}   # heap driver + ~0,5–1 GiB cho JVM và Python
         volumeMounts:
         - {name: apps, mountPath: /apps}
         - {name: ivy, mountPath: /ivy}
