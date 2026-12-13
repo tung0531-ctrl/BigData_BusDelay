@@ -112,7 +112,23 @@ sh infra/k8s/connect-register.sh        # đăng ký/cập nhật connector s3-r
 
 Đã thử (13/12/2026): đọc lại bằng pyarrow đúng 5 cột + `date`, `hour`; có ~0,2% bản tin trùng do bộ thu khởi động lại (Spark sẽ bỏ trùng); xóa pod `connect` thì connector tự chạy lại.
 
-## Dùng hằng ngày
+## Dùng hằng ngày: bật/tắt theo phiên
+
+Trên Windows, từ thư mục repo:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 realtime   # Kafka, Connect, forwarder, MinIO, TimescaleDB
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 batch      # tắt Kafka/Connect/forwarder, giữ MinIO, TimescaleDB
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 test       # như realtime (phát lại nhanh làm riêng)
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 off        # tắt hẳn WSL2, trả RAM cho Windows
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 status     # không làm WSL2 bật lên
+```
+
+- Khi bật phiên, script giữ một tiến trình WSL2 chạy ẩn để cụm không tự tắt; `off` dừng tiến trình đó và chạy `wsl --shutdown` (tắt mọi bản Linux trong WSL2).
+- Phần đặt số pod nằm ở [session.sh](session.sh): thành phần chưa triển khai thì bỏ qua; khi thêm Spark, Airflow, Grafana thì thêm vào danh sách của từng phiên.
+- Bộ thu dữ liệu chạy độc lập trên Windows, không bị ảnh hưởng.
+
+Đã thử (13/12/2026): batch (RAM WSL2 ~1,4 GB) → realtime sẵn sàng sau 55 giây, forwarder gửi bù 217.610 bản tin, connector chạy lại; off → Windows lấy lại RAM ngay; off → realtime sẵn sàng sau 35 giây. Phiên realtime: ~3 GB RAM trong WSL2.
 
 WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`. Khi WSL2 bật lại, mọi pod tự khởi động lại và chạy tiếp (đã thấy 13/12: Kafka, MinIO, TimescaleDB, forwarder, connect đều tự hồi phục; mất vài phút).
 

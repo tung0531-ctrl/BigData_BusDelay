@@ -167,8 +167,13 @@ def lock_single_instance(root):
 
 
 def refresh_routes(state, routes_file):
-    """Chạy nền: 6 giờ kiểm tra GTFS một lần, chỉ tải lại khi ETag đổi (file ~37 MB, tải có thể mất vài phút)."""
+    """Chạy nền: 6 giờ kiểm tra GTFS một lần, chỉ tải lại khi ETag đổi (file ~37 MB, tải có thể mất vài phút
+    và giành băng thông với feed chính). ETag lưu xuống đĩa nên khởi động lại không phải tải lại."""
+    cache_file = routes_file + ".etag.json"
     cache = {}
+    if state["routes"] is not None and os.path.exists(cache_file):  # chỉ dùng ETag cũ khi đã có danh sách tuyến
+        with open(cache_file, encoding="utf-8") as f:
+            cache = json.load(f)
     while True:
         try:
             z = fetch(GTFS_URL, cache, timeout=900)
@@ -176,6 +181,8 @@ def refresh_routes(state, routes_file):
                 state["routes"] = bus_routes_from_gtfs(z)
                 with open(routes_file, "w", encoding="utf-8") as f:
                     json.dump(sorted(state["routes"]), f)
+                with open(cache_file, "w", encoding="utf-8") as f:
+                    json.dump(cache, f)
                 log.info("Cập nhật danh sách tuyến bus: %d tuyến", len(state["routes"]))
         except Exception as e:
             log.warning("Không cập nhật được danh sách tuyến: %r", e)
@@ -215,11 +222,18 @@ def run(args):
             if free_gb < args.min_free_gb:
                 log.error("Ổ chỉ còn %.1f GB (< %s GB), tạm dừng ghi", free_gb, args.min_free_gb)
             else:
+                failed = 0
                 for url, kind, name in ((VP_URL, "vp", "vehicle_positions"), (TU_URL, "tu", "trip_updates")):
-                    body = fetch(url, cache)
-                    if body is None:
-                        continue  # feed chưa đổi
-                    feed = json.loads(body)
+                    try:  # mỗi feed riêng: một feed lỗi không làm mất feed kia
+                        body = fetch(url, cache, timeout=args.timeout)
+                        if body is None:
+                            continue  # feed chưa đổi
+                        feed = json.loads(body)
+                    except Exception as e:  # mạng treo, feed lỗi: bỏ lượt này, lượt sau thử lại
+                        failed += 1
+                        stats["errors"] += 1
+                        log.warning("Lỗi tải %s: %r", name, e)
+                        continue
                     ts = (feed.get("header") or {}).get("timestamp")
                     now = time.time()
                     ents = select(feed, kind, routes, dvp if kind == "vp" else dtu, now)
@@ -229,9 +243,9 @@ def run(args):
                         append_records(root, "trip_updates_full", select(feed, "tu", routes, None, now, trim=False),
                                        ts, now)
                         last_full = now
+                errors = errors + 1 if failed == 2 else 0
             stats["polls"] += 1
-            errors = 0
-        except Exception as e:  # mạng chập chờn, feed lỗi...: ghi log rồi thử lại, không dừng hẳn
+        except Exception as e:  # lỗi khác (ghi file...): ghi log rồi thử lại, không dừng hẳn
             errors += 1
             stats["errors"] += 1
             log.warning("Lỗi lần %d: %r", errors, e)
@@ -242,7 +256,8 @@ def run(args):
         stats["last_poll"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with open(os.path.join(root, "status.json"), "w", encoding="utf-8") as f:
             json.dump(stats, f)
-        wait = args.interval if errors == 0 else min(300, args.interval * 2 ** min(errors, 4))
+        # mạng treo lẻ tẻ thì thử lại ngay lượt sau; chỉ nghỉ lâu khi cả hai feed lỗi liên tiếp từ 3 lượt
+        wait = args.interval if errors < 3 else min(300, args.interval * 2 ** min(errors - 2, 4))
         time.sleep(max(1.0, wait - (time.time() - tick)))
 
 
@@ -252,6 +267,7 @@ def main():
     p.add_argument("--interval", type=float, default=20, help="chu kỳ tải (giây)")
     p.add_argument("--full-every", type=float, default=300, help="chu kỳ lưu TripUpdates đầy đủ (giây)")
     p.add_argument("--min-free-gb", type=float, default=5, help="ngừng ghi khi ổ còn ít hơn (GB)")
+    p.add_argument("--timeout", type=float, default=15, help="bỏ một lượt tải nếu mạng treo quá (giây)")
     sys.exit(run(p.parse_args()))
 
 
