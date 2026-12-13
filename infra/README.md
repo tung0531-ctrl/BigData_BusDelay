@@ -29,6 +29,25 @@ Cụm Kubernetes một node chạy trong WSL2 trên laptop Windows. Mọi dữ l
 - Cụm đứng yên: ~1,2 GB RAM trong Linux, CPU ~1%; Windows thấy tiến trình `vmmemWSL` ~2,9 GB (gồm bộ nhớ đệm).
 - Đã chạy thử: pod có ổ dữ liệu `local-path`, DNS trong cụm, truy cập Internet từ pod.
 
+## Kafka (3 node KRaft, StatefulSet `apache/kafka:4.3.2`)
+
+Manifest ở [k8s/](k8s/), namespace `busdelay`. Chạy trong WSL, từ thư mục repo (`/mnt/d/Document_from_C/2026.1/BigData/BigData_BusDelay`):
+
+```sh
+kubectl apply -f infra/k8s/namespace.yaml -f infra/k8s/kafka.yaml
+kubectl -n busdelay rollout status statefulset/kafka
+sh infra/k8s/kafka-topics.sh        # tạo vehicle_positions, trip_updates, dead_letter
+```
+
+- Mỗi node vừa là broker vừa là controller; heap 512 MB, giới hạn pod 1 GiB; ổ dữ liệu riêng (`local-path`).
+- Client trong cụm dùng `kafka.busdelay.svc:9092`.
+- Topic: 3 partition, 3 bản sao, `min.insync.replicas=2`, nén zstd, giữ 3 ngày.
+
+Đã thử (13/12/2026):
+- Quorum 3 voter, bầu được leader.
+- Gửi 100 tin, xóa pod `kafka-0` (đang là controller leader), gửi thêm 100 tin trong lúc nó khởi động lại: nhận đủ 200/200; leader chuyển sang node 1; `kafka-0` lên lại và đồng bộ đủ (ISR 0,1,2).
+- RAM 3 broker lúc rảnh: ~400–550 MiB mỗi pod, tổng ~1,4 GB.
+
 ## Dùng hằng ngày
 
 WSL2 tự tắt khi không còn cửa sổ hay lệnh nào dùng nó, kéo theo k3s dừng (dữ liệu trong cụm vẫn còn). Trong lúc làm việc với cụm, giữ mở một cửa sổ `wsl -d Ubuntu-24.04`.
