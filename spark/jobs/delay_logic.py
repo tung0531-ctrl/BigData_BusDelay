@@ -1,0 +1,137 @@
+"""Logic tính độ trễ, dùng chung cho job streaming và job test (chỉ dùng DataFrame API, không UDF).
+
+Quy tắc (ghi chú triển khai, mục 9):
+- độ trễ = giờ dự đoán đến trạm kế tiếp - giờ theo lịch tại trạm đó.
+- Trạm kế tiếp: phần tử đầu tiên của stop_time_update có giờ dự đoán và không SKIPPED.
+  Chỉ có giờ đi (trạm đầu tuyến) thì so với giờ đi theo lịch.
+- Ghép lịch theo trip_id + stop_sequence; ngày giờ đầy đủ = nửa đêm ngày khai thác (start_date, giờ Boston) + số giây.
+- Chuyến CANCELED / ADDED không có độ trễ.
+- Mức: early < -60 giây; on_time -60..300; late 300..600; severe > 600.
+"""
+from datetime import datetime, timedelta, timezone
+
+from pyspark.sql import functions as F
+
+PAYLOAD_DDL = ("payload struct<fetched_at:long, feed_ts:long, event_ts:long, entity_key:string, entity:string>")
+VP_DDL = ("vehicle struct<timestamp:long, stop_id:string, current_status:string, current_stop_sequence:int,"
+          " occupancy_status:string, position:struct<latitude:double, longitude:double, bearing:double>,"
+          " trip:struct<trip_id:string, route_id:string, direction_id:int, start_date:string,"
+          " schedule_relationship:string>, vehicle:struct<id:string, label:string>>")
+TU_DDL = ("trip_update struct<timestamp:long, trip:struct<trip_id:string, route_id:string, direction_id:int,"
+          " start_date:string, schedule_relationship:string>, vehicle:struct<id:string>,"
+          " stop_time_update:array<struct<stop_sequence:int, stop_id:string, schedule_relationship:string,"
+          " arrival:struct<time:long>, departure:struct<time:long>>>>")
+EARLY, LATE, SEVERE = -60, 300, 600
+TZ = "America/New_York"
+
+
+def parse_kafka(df):
+    """Bản tin Kafka (JSON kèm schema do forwarder gửi) -> các cột payload."""
+    return df.select(F.from_json(F.col("value").cast("string"), PAYLOAD_DDL).alias("m")).select("m.payload.*")
+
+
+def event_time(raw):
+    """Thời điểm của bản tin; thiếu thì dùng lúc tải về."""
+    return F.timestamp_millis(F.coalesce(raw.event_ts, raw.fetched_at))
+
+
+def positions(raw):
+    v = raw.select(event_time(raw).alias("ts"), F.timestamp_millis("fetched_at").alias("fetched_at"),
+                   F.from_json("entity", VP_DDL).alias("e")).select("ts", "fetched_at", "e.vehicle.*")
+    return v.select(
+        "ts", F.col("vehicle.id").alias("vehicle_id"), F.col("trip.trip_id").alias("trip_id"),
+        F.col("trip.route_id").alias("route_id"), F.col("trip.direction_id").cast("short").alias("direction_id"),
+        F.col("position.latitude").alias("lat"), F.col("position.longitude").alias("lon"),
+        F.col("position.bearing").cast("float").alias("bearing"), "current_status", "stop_id",
+        "current_stop_sequence", "occupancy_status", "fetched_at",
+    ).where(F.col("vehicle_id").isNotNull())
+
+
+def delay_level(col):
+    return (F.when(col < EARLY, "early").when(col <= LATE, "on_time")
+            .when(col <= SEVERE, "late").otherwise("severe"))
+
+
+def trip_delays(raw, stop_times):
+    """TripUpdates + lịch (trip_id, stop_sequence, arrival_sec, departure_sec) -> độ trễ tại trạm kế tiếp."""
+    t = raw.select(event_time(raw).alias("ts"), F.timestamp_millis("fetched_at").alias("fetched_at"),
+                   F.from_json("entity", TU_DDL).alias("e")).select("ts", "fetched_at", "e.trip_update.*")
+    t = t.where(F.coalesce(F.col("trip.schedule_relationship"), F.lit("SCHEDULED")) == "SCHEDULED")
+    nxt = F.filter("stop_time_update", lambda s: (
+        (F.coalesce(s.schedule_relationship, F.lit("SCHEDULED")) != "SKIPPED")
+        & F.coalesce(s.arrival.time, s.departure.time).isNotNull()))
+    t = t.select(
+        "ts", "fetched_at", F.col("trip.trip_id").alias("trip_id"), F.col("trip.route_id").alias("route_id"),
+        F.col("trip.direction_id").cast("short").alias("direction_id"), F.col("vehicle.id").alias("vehicle_id"),
+        # try_element_at: mảng rỗng (mọi trạm còn lại đều SKIPPED) -> null; element_at báo lỗi ở chế độ ANSI của Spark 4
+        F.col("trip.start_date").alias("start_date"), F.try_element_at(nxt, F.lit(1)).alias("n"),
+    ).where(F.col("n").isNotNull())
+    t = t.select("*", F.col("n.stop_sequence").alias("stop_sequence"), F.col("n.stop_id").alias("stop_id"),
+                 F.col("n.arrival.time").isNull().alias("by_departure"),
+                 F.coalesce("n.arrival.time", "n.departure.time").alias("pred_epoch")).drop("n")
+    j = t.join(stop_times, ["trip_id", "stop_sequence"])
+    sched_sec = F.when(F.col("by_departure"), F.coalesce("departure_sec", "arrival_sec")) \
+        .otherwise(F.coalesce("arrival_sec", "departure_sec"))
+    # nửa đêm ngày khai thác theo giờ Boston = 12:00 trưa giờ Boston - 12 giờ (đúng cả ngày đổi giờ mùa hè)
+    noon = F.to_utc_timestamp(F.to_timestamp(F.concat(F.col("start_date"), F.lit(" 12:00:00")),
+                                             "yyyyMMdd HH:mm:ss"), TZ)
+    sched_epoch = F.unix_seconds(noon) - 43200 + sched_sec
+    d = (F.col("pred_epoch") - sched_epoch).cast("int")
+    return j.select(
+        "ts", "trip_id", "route_id", "direction_id", "vehicle_id", "stop_id", "stop_sequence",
+        F.timestamp_seconds(sched_epoch).alias("scheduled_ts"), F.timestamp_seconds("pred_epoch").alias("predicted_ts"),
+        d.alias("delay_sec"), delay_level(d).alias("delay_level"), "fetched_at",
+    ).where(F.col("delay_sec").isNotNull())
+
+
+def route_minute(delays):
+    """Mỗi phút: độ trễ mới nhất của từng chuyến, rồi gộp theo tuyến. Cần watermark trên ts khi chạy streaming."""
+    per_trip = (delays.groupBy(F.window("ts", "1 minute"), "route_id", "trip_id")
+                .agg(F.max_by("delay_sec", "ts").alias("delay_sec")))
+    per_route = (per_trip.groupBy(F.window(F.window_time("window"), "1 minute"), "route_id")
+                 .agg(F.count("*").cast("int").alias("trips"), F.avg("delay_sec").alias("avg_delay_sec"),
+                      F.max("delay_sec").alias("max_delay_sec"),
+                      F.sum((F.col("delay_sec") > LATE).cast("int")).cast("int").alias("late_trips"),
+                      F.sum((F.col("delay_sec") > SEVERE).cast("int")).cast("int").alias("severe_trips")))
+    return per_route.select(F.col("window.start").alias("bucket"), "route_id", "trips", "avg_delay_sec",
+                            "max_delay_sec", "late_trips", "severe_trips")
+
+
+def service_dates(now=None):
+    """Hôm qua, hôm nay, ngày mai theo giờ Boston (yyyyMMdd). Chuyến qua nửa đêm thuộc ngày khai thác trước."""
+    now = now or datetime.now(timezone.utc)
+    boston = now - timedelta(hours=5)  # shortcut: lệch 1 giờ khi mùa hè (EDT) không làm lọt ngày nào vì lấy cả ±1 ngày
+    return [(boston + timedelta(days=k)).strftime("%Y%m%d") for k in (-1, 0, 1)]
+
+
+def active_stop_times(spark, gtfs_path, dates):
+    """Lịch các chuyến xe buýt chạy trong những ngày khai thác `dates` (đủ nhỏ để broadcast)."""
+    routes = spark.read.parquet(f"{gtfs_path}/routes").where("route_type = '3'").select("route_id")
+    cal = spark.read.parquet(f"{gtfs_path}/calendar")
+    cd = spark.read.parquet(f"{gtfs_path}/calendar_dates")
+    services = None
+    for d in dates:
+        wd = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][
+            datetime.strptime(d, "%Y%m%d").weekday()]
+        base = cal.where((F.col("start_date") <= d) & (F.col("end_date") >= d) & (F.col(wd) == "1")).select("service_id")
+        added = cd.where((F.col("date") == d) & (F.col("exception_type") == "1")).select("service_id")
+        removed = cd.where((F.col("date") == d) & (F.col("exception_type") == "2")).select("service_id")
+        s = base.union(added).subtract(removed)
+        services = s if services is None else services.union(s)
+    trips = (spark.read.parquet(f"{gtfs_path}/trips").join(routes, "route_id")
+             .join(services.distinct(), "service_id").select("trip_id").distinct())
+    return (spark.read.parquet(f"{gtfs_path}/stop_times").join(trips, "trip_id")
+            .select("trip_id", "stop_sequence", "arrival_sec", "departure_sec"))
+
+
+def latest_gtfs(spark):
+    """Thư mục phiên bản GTFS mới nhất đã nạp đủ (có _SUCCESS_ALL)."""
+    jvm = spark._jvm
+    root = jvm.org.apache.hadoop.fs.Path("s3a://gtfs/")
+    fs = root.getFileSystem(spark._jsc.hadoopConfiguration())
+    ok = sorted(s.getPath().toString() for s in fs.listStatus(root)
+                if s.getPath().getName().startswith("published=")
+                and fs.exists(jvm.org.apache.hadoop.fs.Path(s.getPath().toString() + "/_SUCCESS_ALL")))
+    if not ok:
+        raise RuntimeError("Chưa có lịch chạy GTFS trong MinIO: chạy job gtfs_load.py trước")
+    return ok[-1]

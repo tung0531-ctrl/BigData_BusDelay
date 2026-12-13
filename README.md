@@ -15,7 +15,9 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | TimescaleDB (`infra/k8s/`) | Xong, đã thử lưu bền |
 | Forwarder: dữ liệu thu → Kafka (`forwarder/`) | Xong, đang chạy |
 | Kafka Connect: Kafka → MinIO Parquet (`infra/k8s/`) | Xong, đang chạy |
-| Spark, Airflow, Grafana | Chưa làm |
+| Lịch chạy GTFS → MinIO, bảng TimescaleDB (`spark/`, `infra/sql/`) | Xong |
+| Spark Streaming tính độ trễ → TimescaleDB (`spark/`) | Xong, đang chạy |
+| Grafana, Airflow, Spark Batch phân tích lịch sử | Chưa làm |
 
 ## Bộ thu dữ liệu
 

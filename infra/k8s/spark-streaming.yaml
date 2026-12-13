@@ -1,0 +1,49 @@
+# Driver của job Spark Structured Streaming (spark/jobs/stream_delay.py), chạy suốt phiên realtime.
+# Driver tự tạo pod executor (số lượng: SPARK_EXECUTORS); xóa driver thì executor bị xóa theo.
+# Cập nhật code: sh spark/deploy.sh && kubectl -n busdelay rollout restart deployment/spark-streaming
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark-streaming
+  namespace: busdelay
+spec:
+  replicas: 1
+  strategy: {type: Recreate}      # không bao giờ chạy 2 driver cùng lúc (cùng checkpoint)
+  selector:
+    matchLabels: {app: spark-streaming}
+  template:
+    metadata:
+      labels: {app: spark-streaming}
+    spec:
+      serviceAccountName: spark
+      terminationGracePeriodSeconds: 30
+      containers:
+      - name: driver
+        image: spark:4.3.0-scala2.13-java17-python3-ubuntu
+        command: [sh, /apps/run.sh, /apps/stream_delay.py]
+        env:
+        - {name: SPARK_IMAGE, value: spark:4.3.0-scala2.13-java17-python3-ubuntu}
+        - {name: SPARK_EXECUTORS, value: "1"}
+        - {name: SPARK_DRIVER_MEMORY, value: 1536m}   # driver dựng bảng lịch để broadcast; 1g từng bị hết RAM
+        - {name: PYTHONUNBUFFERED, value: "1"}
+        - name: POD_IP
+          valueFrom: {fieldRef: {fieldPath: status.podIP}}
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_USER}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_PASSWORD}}
+        - name: PGPASSWORD
+          valueFrom: {secretKeyRef: {name: timescaledb, key: BUSDELAY_DB_PASSWORD}}
+        resources:
+          requests: {cpu: 250m, memory: 1536Mi}
+          limits: {memory: 2560Mi}
+        volumeMounts:
+        - {name: apps, mountPath: /apps}
+        - {name: ivy, mountPath: /ivy}
+      volumes:
+      - name: apps
+        configMap: {name: spark-apps}
+      - name: ivy
+        persistentVolumeClaim: {claimName: spark-ivy}

@@ -112,12 +112,37 @@ sh infra/k8s/connect-register.sh        # đăng ký/cập nhật connector s3-r
 
 Đã thử (13/12/2026): đọc lại bằng pyarrow đúng 5 cột + `date`, `hour`; có ~0,2% bản tin trùng do bộ thu khởi động lại (Spark sẽ bỏ trùng); xóa pod `connect` thì connector tự chạy lại.
 
+## Spark 4.3.0 (driver trong pod, Spark tự tạo pod executor)
+
+Image chính thức `spark:4.3.0-scala2.13-java17-python3-ubuntu`. Code ở [../spark/](../spark/), nạp vào pod qua ConfigMap `spark-apps`. Thư viện Kafka, S3 (`hadoop-aws` 3.5.0, kéo theo AWS SDK ~686 MB) và PostgreSQL tải lần đầu rồi lưu ở ổ `spark-ivy`.
+
+```sh
+sh spark/deploy.sh                           # ServiceAccount, ổ spark-ivy, ConfigMap code
+sh spark/submit.sh gtfs_load.py              # job batch: nạp lịch chạy GTFS mới nhất vào MinIO
+sh spark/submit.sh test_delay_logic.py       # test logic tính độ trễ trên cụm
+SPARK_EXECUTORS=2 sh spark/submit.sh smoke.py
+sh infra/sql/apply.sh                        # tạo bảng TimescaleDB
+kubectl apply -f infra/k8s/spark-streaming.yaml   # job streaming (session.ps1 realtime tự bật)
+```
+
+- `spark/run.sh` chứa cấu hình chung (Kafka, MinIO, PostgreSQL, RAM). Biến: `SPARK_EXECUTORS`, `SPARK_DRIVER_MEMORY`, `SPARK_EXTRA_CONF`.
+- Executor: 1 nhân, heap 1g + 512m ngoài heap (giới hạn pod 1,5 GiB). Driver streaming: heap 1536m, giới hạn pod 2,5 GiB.
+- **Lịch chạy** (MinIO `gtfs/published=<thời điểm phát hành>/`): 8 bảng Parquet + ZIP gốc ở `gtfs/zip/`. Bản đang có: `20261211T223039Z` (4.873.375 dòng giờ dừng).
+- **Job streaming** (`stream_delay.py`): đọc 2 topic, bỏ trùng, ghép lịch các chuyến xe buýt của hôm qua/hôm nay/ngày mai (~935 nghìn dòng giờ dừng), lô 20 giây, upsert vào `vehicle_position`, `delay_event`, `route_delay_1m`. Tiến độ lưu ở MinIO `checkpoints/stream_delay/`.
+- Bảng lịch được **chia sẵn theo khóa ghép và giữ trong bộ nhớ executor**, không broadcast: broadcast bị dựng lại ở mọi lô và từng làm executor hết RAM.
+
+Đã thử (13/12/2026):
+- Job thử: 2 executor đọc được Kafka và Parquet trên MinIO.
+- Test logic: ví dụ thật (+340 giây), qua nửa đêm, giờ mùa hè, chỉ có giờ đi, trạm SKIPPED, chuyến hủy, cửa sổ 1 phút đều đúng. Test bắt được lỗi `element_at` trên mảng rỗng (chế độ ANSI của Spark 4), đã sửa.
+- Streaming chạy ổn định, dữ liệu trong TimescaleDB chậm ~35 giây so với thực tế. Đối chiếu MBTA V3 API cho 33 chuyến: giờ theo lịch khớp 33/33, giờ dự đoán lệch trung vị 0 giây.
+- RAM: driver ~1,5 GB, executor ~1,4 GB; phiên realtime có Spark ~6,7 GB trong WSL2.
+
 ## Dùng hằng ngày: bật/tắt theo phiên
 
 Trên Windows, từ thư mục repo:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File infra\session.ps1 realtime   # Kafka, Connect, forwarder, MinIO, TimescaleDB
+powershell -ExecutionPolicy Bypass -File infra\session.ps1 realtime   # Kafka, Connect, forwarder, Spark Streaming, MinIO, TimescaleDB
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 batch      # tắt Kafka/Connect/forwarder, giữ MinIO, TimescaleDB
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 test       # như realtime (phát lại nhanh làm riêng)
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 off        # tắt hẳn WSL2, trả RAM cho Windows
