@@ -68,7 +68,9 @@ CREATE OR REPLACE FUNCTION passage_status(d integer, trip text) RETURNS text LAN
 -- Điểm trên bản đồ: ảnh chụp tại thời điểm c = giờ đang xem (trực tiếp: bây giờ; phát lại: giờ đang phát). Mỗi xe một
 -- điểm: vị trí mới nhất trong 5 phút trước c; xe đang mất tín hiệu ở vị trí cuối đã biết. Cảnh báo "đang mở tại c":
 -- bắt đầu trước c và (chưa đóng, còn được cập nhật trong 5 phút trước c, hoặc đóng sau c).
--- Độ trễ/màu: THỰC TẾ (trip_passage). Dự đoán (delay_event) chỉ để hiện trạm kế tiếp + giờ dự kiến (tính tới c).
+-- Độ trễ/màu: THỰC TẾ (trip_passage). Dự đoán (delay_event) chỉ để hiện trạm kế tiếp + giờ dự kiến: bản tin mới nhất
+-- trước thời điểm của vị trí xe, và chỉ khi trạm dự đoán chưa bị xe đi qua (trạm sắp tới: đang tới k -> k; đang đỗ k -> k+1;
+-- sửa 15/12: trước đó hay hiện trạm xe đã qua và "0 phút").
 DROP FUNCTION IF EXISTS map_flags(text, timestamptz, timestamptz, text[], text[], text[]);
 DROP FUNCTION IF EXISTS map_points(timestamptz, timestamptz, text[], text[], text[]);
 CREATE FUNCTION map_points(t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
@@ -80,7 +82,8 @@ WITH w AS (SELECT live, t1 AS c FROM view_window(t_from, t_to)),
 act AS (SELECT a.vehicle_id, a.kind FROM alert a, w
         WHERE a.vehicle_id IS NOT NULL AND a.started_at <= w.c
           AND ((a.ended_at IS NULL AND a.updated_at > w.c - INTERVAL '5 minutes') OR a.ended_at >= w.c)),
-cur AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
+cur AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts,
+               CASE WHEN p.current_status = 'STOPPED_AT' THEN p.current_stop_sequence + 1 ELSE p.current_stop_sequence END AS up
         FROM vehicle_position p, w WHERE p.ts > w.c - INTERVAL '5 minutes' AND p.ts <= w.c
         ORDER BY p.vehicle_id, p.ts DESC),
 lost AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
@@ -96,9 +99,11 @@ pts AS (
          d.stop_id AS passed_stop, d.passed_ts AS passed_at, n.stop_id AS next_stop, n.predicted_ts AS next_eta
   FROM w, cur c
   LEFT JOIN LATERAL trip_passage(c.trip_id, c.ts) d ON true
-  LEFT JOIN LATERAL (SELECT e.stop_id, e.predicted_ts FROM delay_event e, w
-                     WHERE e.trip_id = c.trip_id AND e.ts <= w.c AND e.ts > w.c - INTERVAL '10 minutes'
-                     ORDER BY e.ts DESC LIMIT 1) n ON true
+  LEFT JOIN LATERAL (SELECT e.stop_id, e.predicted_ts FROM (
+                       SELECT e.stop_id, e.predicted_ts, e.stop_sequence FROM delay_event e
+                       WHERE e.trip_id = c.trip_id AND e.ts <= c.ts AND e.ts > c.ts - INTERVAL '10 minutes'
+                       ORDER BY e.ts DESC LIMIT 1) e
+                     WHERE e.stop_sequence >= c.up) n ON true
   UNION ALL
   SELECT l.ts, l.lat, l.lon, l.vehicle_id, l.route_id, NULL, 'lost', NULL, NULL, NULL, NULL FROM lost l),
 flagged AS (

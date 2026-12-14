@@ -294,10 +294,15 @@ MAP_SQL = f"""select lat as latitude, lon as longitude, vehicle_id as "Xe", rout
        delay_min as "Trễ (phút)", status_label(status) as "Trạng thái",
        concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as "Cờ",
        passed_stop as "Trạm vừa qua", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as "Qua lúc",
-       next_stop as "Trạm kế tiếp",
-       case when next_stop = passed_stop then 'đang dừng tại trạm này'
-            when next_eta is not null then 'còn ' || greatest(0, round(extract(epoch from next_eta - at_ts) / 60)) || ' phút ('
-            || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as "Dự kiến đến trạm kế tiếp",
+       next_stop as "Trạm kế tiếp (sắp tới)",
+       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ
+       case when status = 'lost' then null
+            when next_eta is null then 'chưa có dự đoán mới'
+            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'
+            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('
+                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'
+            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('
+                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as "Dự kiến đến trạm kế tiếp",
        status_code(status) as "Mã"
 from map_points({F_SEL}) order by ts"""
 FLAG_SQL = """select lat as latitude, lon as longitude, vehicle_id as "Xe", route_id as "Tuyến", alert as "Cảnh báo",

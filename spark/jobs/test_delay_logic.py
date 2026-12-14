@@ -26,6 +26,7 @@ stop_times = spark.createDataFrame([
     ("T4", 3, 36000, 36000),
     ("T5", 4, 8 * 3600, 8 * 3600),                           # mùa hè (EDT, UTC-4): 08:00
     ("T6", 9, 36000, 36000),
+    ("T7", 4, 36000, 36000), ("T7", 5, 36120, 36120),
 ], "trip_id string, stop_sequence int, arrival_sec int, departure_sec int")
 
 raw = spark.createDataFrame([
@@ -48,15 +49,21 @@ raw = spark.createDataFrame([
     tu("T6", "20261210", [{"stop_sequence": 8, "stop_id": "e", "schedule_relationship": "SKIPPED"},
                           {"stop_sequence": 9, "stop_id": "f", "arrival": {"time": utc(2026, 12, 10, 15, 11, 0)}}],
        ts=utc(2026, 12, 10, 15, 0, 0)),
+    # xe đang đỗ ở trạm 4 (giờ đến 15:00:30 đã qua lúc bản tin 15:01): trạm kế tiếp là 5 -> lịch 10:02 EST = 15:02 UTC,
+    # dự đoán 15:03 -> +60
+    tu("T7", "20261210", [{"stop_sequence": 4, "stop_id": "g", "arrival": {"time": utc(2026, 12, 10, 15, 0, 30)},
+                           "departure": {"time": utc(2026, 12, 10, 15, 1, 20)}},
+                          {"stop_sequence": 5, "stop_id": "h", "arrival": {"time": utc(2026, 12, 10, 15, 3, 0)}}],
+       ts=utc(2026, 12, 10, 15, 1, 0)),
     # không có trạm nào còn giờ dự đoán: bỏ
     tu("T1", "20261210", [{"stop_sequence": 21, "stop_id": "1876", "schedule_relationship": "SKIPPED"}],
        ts=utc(2026, 12, 11, 0, 41, 0)),
 ], RAW)
 
 got = {r.trip_id: r for r in L.trip_delays(raw, stop_times).collect()}
-assert set(got) == {"T1", "T2", "T3", "T5", "T6"}, sorted(got)
+assert set(got) == {"T1", "T2", "T3", "T5", "T6", "T7"}, sorted(got)
 expect = {"T1": (340, "late", "1876"), "T2": (60, "on_time", "a"), "T3": (300, "on_time", "b"),
-          "T5": (-420, "early", "d"), "T6": (660, "severe", "f")}
+          "T5": (-420, "early", "d"), "T6": (660, "severe", "f"), "T7": (60, "on_time", "h")}
 for t, (d, lvl, stop) in expect.items():
     assert (got[t].delay_sec, got[t].delay_level, got[t].stop_id) == (d, lvl, stop), (t, got[t])
 assert got["T1"].scheduled_ts == datetime(2026, 12, 11, 0, 39, 0), got["T1"].scheduled_ts  # session tz = UTC

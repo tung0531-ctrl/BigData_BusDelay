@@ -9,7 +9,9 @@
 
 Độ trễ DỰ ĐOÁN (chỉ hiển thị trong khung thông tin khi trỏ chuột, và cho các kiểm tra "chuyến đang có dự đoán"): trip_delays
 - độ trễ = giờ dự đoán đến trạm kế tiếp - giờ theo lịch tại trạm đó.
-- Trạm kế tiếp: phần tử đầu tiên của stop_time_update có giờ dự đoán và không SKIPPED.
+- Trạm kế tiếp: phần tử đầu tiên của stop_time_update có giờ dự đoán, không SKIPPED và giờ dự đoán (giờ đến, không có
+  thì giờ đi) còn sau thời điểm bản tin. MBTA vẫn liệt kê trạm xe đang đỗ/vừa qua (giờ đến đã qua): bỏ, để "trạm kế
+  tiếp" là trạm xe sắp tới (sửa 15/12: trước đó 65% xe hiện trạm đang đỗ, 32% hiện "0 phút").
   Chỉ có giờ đi (trạm đầu tuyến) thì so với giờ đi theo lịch.
 - Ghép lịch theo trip_id + stop_sequence; ngày giờ đầy đủ = nửa đêm ngày khai thác (start_date, giờ Boston) + số giây.
 - Chuyến CANCELED / ADDED không có độ trễ.
@@ -93,7 +95,7 @@ def trip_delays(raw, stop_times):
     t = t.where(F.coalesce(F.col("trip.schedule_relationship"), F.lit("SCHEDULED")) == "SCHEDULED")
     nxt = F.filter("stop_time_update", lambda s: (
         (F.coalesce(s.schedule_relationship, F.lit("SCHEDULED")) != "SKIPPED")
-        & F.coalesce(s.arrival.time, s.departure.time).isNotNull()))
+        & (F.coalesce(s.arrival.time, s.departure.time) > F.unix_seconds("ts"))))
     t = t.select(
         "ts", "fetched_at", F.col("trip.trip_id").alias("trip_id"), F.col("trip.route_id").alias("route_id"),
         F.col("trip.direction_id").cast("short").alias("direction_id"), F.col("vehicle.id").alias("vehicle_id"),
