@@ -20,9 +20,10 @@ $$;
 
 -- Bước 1 (t0): TR1 cả tuyến trễ; B1 trễ hơn các xe khác cùng TR2; S1 đứng yên 10 phút; L1 mất tín hiệu từ t0 - 7 phút;
 -- TR5 trễ hơn thường lệ 12 phút (< ngưỡng 15 phút) -> không báo;
--- E1 cũng im lặng từ t0 - 7 phút nhưng đang ở bến cuối (trạm 9/9) -> hết chuyến, không phải mất tín hiệu
-INSERT INTO trip_last_stop VALUES ('l1', 20), ('s1', 20), ('e1', 9) ON CONFLICT (trip_id) DO NOTHING;
-SELECT pg_temp.put('E1', 'e1', 'TR4', -7, 42.39, -71.10, 9, 30);
+-- E1 cũng im lặng từ t0 - 7 phút nhưng đang ở bến cuối (trạm 9/9) -> hết chuyến, không phải mất tín hiệu;
+-- E2 im lặng khi còn 2 trạm tới bến cuối (trạm 18/20) -> coi như hết chuyến, không báo
+INSERT INTO trip_last_stop VALUES ('l1', 20), ('s1', 20), ('e1', 9), ('e2', 20) ON CONFLICT (trip_id) DO NOTHING;
+SELECT pg_temp.put('E1', 'e1', 'TR4', -7, 42.39, -71.10, 9, 30), pg_temp.put('E2', 'e2', 'TR4', -7, 42.41, -71.10, 18, 30);
 SELECT pg_temp.put('C' || i, 'c' || i, 'TR5', 0, 42.40 + i * 0.01, -71.10, 5, 780) FROM generate_series(1, 3) i;
 SELECT pg_temp.put('A1', 'a1', 'TR1', 0, 42.30, -71.10, 5, 1300), pg_temp.put('A2', 'a2', 'TR1', 0, 42.31, -71.10, 5, 1250),
        pg_temp.put('A3', 'a3', 'TR1', 0, 42.32, -71.10, 5, 1200),
@@ -34,10 +35,10 @@ FROM generate_series(-10, 0) m;
 SELECT refresh_alerts();
 DO $$ BEGIN
   ASSERT (SELECT string_agg(kind || ':' || subject, ' ' ORDER BY kind, subject) FROM alert
-          WHERE ended_at IS NULL AND subject IN ('TR1', 'B1', 'S1', 'L1', 'E1', 'TR5'))
+          WHERE ended_at IS NULL AND subject IN ('TR1', 'B1', 'S1', 'L1', 'E1', 'E2', 'TR5'))
          = 'route_abnormal:TR1 signal_lost:L1 stationary:S1', 'bước 1 sai';
   ASSERT EXISTS (SELECT 1 FROM alert_candidate WHERE kind = 'vehicle_late' AND subject = 'B1'), 'B1 phải là ứng viên';
-  RAISE NOTICE 'Bước 1 OK: mở 3 cảnh báo, B1 mới là ứng viên (chưa đủ 3 phút), E1 ở bến cuối và TR5 (trễ hơn thường lệ 12 phút) không bị báo';
+  RAISE NOTICE 'Bước 1 OK: mở 3 cảnh báo, B1 mới là ứng viên (chưa đủ 3 phút), E1 ở bến cuối, E2 còn 2 trạm và TR5 (trễ hơn thường lệ 12 phút) không bị báo';
 END $$;
 
 -- Bước 2 (t0 + 3 phút): B1 vẫn trễ -> đủ 3 phút -> mở

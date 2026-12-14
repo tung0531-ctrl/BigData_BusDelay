@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS alert_candidate (
 --   route_abnormal: TB trễ hiện tại của tuyến (xe đang chạy) cao hơn mức thường lệ cùng tuyến/giờ >= 15 phút, >= 3 xe.
 --   vehicle_late:   xe trễ hơn TB các xe khác cùng tuyến >= 15 phút (không có xe khác: so mức thường lệ), liên tục 3 phút.
 --   stationary:     di chuyển < 50 m trong 10 phút, đang giữa hành trình.
---   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua).
+--   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua) và còn hơn
+--                   2 trạm tới bến cuối: xe hay ngừng gửi vị trí ở 1–2 trạm cuối khi kết thúc chuyến (quyết định 14/12).
 --   "Giữa hành trình" = không ở bến đầu (trạm 1), chưa tới bến cuối (trip_last_stop), chuyến đang có dự đoán.
 CREATE OR REPLACE FUNCTION refresh_alerts() RETURNS integer LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -210,7 +211,7 @@ BEGIN
   FROM (SELECT DISTINCT ON (vehicle_id) vehicle_id, trip_id, route_id, ts, current_stop_sequence
         FROM vehicle_position WHERE ts > t - INTERVAL '60 minutes' AND ts <= t ORDER BY vehicle_id, ts DESC) l
   WHERE l.ts <= t - INTERVAL '5 minutes' AND l.current_stop_sequence > 1
-    AND l.current_stop_sequence < coalesce((SELECT last_stop_sequence FROM trip_last_stop s WHERE s.trip_id = l.trip_id), 2147483647)
+    AND l.current_stop_sequence < coalesce((SELECT last_stop_sequence FROM trip_last_stop s WHERE s.trip_id = l.trip_id), 2147483647) - 2
     AND EXISTS (SELECT 1 FROM delay_event e WHERE e.trip_id = l.trip_id
                 AND e.ts BETWEEN l.ts - INTERVAL '3 minutes' AND l.ts + INTERVAL '1 minute');
 

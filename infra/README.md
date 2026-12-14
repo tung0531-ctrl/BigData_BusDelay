@@ -175,11 +175,11 @@ Hàm SQL `refresh_alerts()` (trong [sql/busdelay_schema.sql](sql/busdelay_schema
 | Tuyến trễ bất thường | Độ trễ TB hiện tại của tuyến (xe đang chạy, ≥ 3 xe) cao hơn **mức thường lệ** ≥ 15 phút (14/12: trước là 10) — hiện bằng ❗ trong bộ lọc Tuyến |
 | Xe trễ bất thường (trạng thái "Trễ bất thường") | Xe trễ hơn TB các xe khác cùng tuyến ≥ 15 phút, liên tục ≥ 3 phút (tuyến chỉ có 1 xe: so với mức thường lệ) |
 | Xe đứng yên | Di chuyển < 50 m trong 10 phút, đang giữa hành trình |
-| Mất tín hiệu | Không có vị trí mới > 5 phút, đang giữa hành trình; quá 60 phút coi như xe đã ngừng chạy |
+| Mất tín hiệu | Không có vị trí mới > 5 phút, đang giữa hành trình và còn hơn 2 trạm tới bến cuối; quá 60 phút coi như xe đã ngừng chạy |
 
 - **Mức thường lệ** = độ trễ TB của tuyến cùng loại ngày (ngày thường/cuối tuần) và giờ, từ dữ liệu lịch sử MBTA mọi năm đã batch (bảng `report_route_hour`, Spark Batch `history_analysis.py` ghi). Tuyến tần suất cao MBTA đo theo giãn cách nên có giờ không đủ điểm đo theo lịch: khi đó dùng TB cả ngày của tuyến, rồi TB mọi tuyến cùng giờ.
 - Mã tuyến lịch sử ("01", "SL1") được đổi sang `route_id` GTFS ("1", "741") để ghép với dữ liệu thời gian thực: khớp 110/114 tuyến đang chạy.
-- **Giữa hành trình** = không ở bến đầu và chưa tới bến cuối (bảng `trip_last_stop`, Spark Streaming ghi lúc khởi động). Không loại bến cuối thì xe hết chuyến (ngừng gửi vị trí) bị báo mất tín hiệu: 65 cảnh báo → 2.
+- **Giữa hành trình** = không ở bến đầu và chưa tới bến cuối (bảng `trip_last_stop`, Spark Streaming ghi lúc khởi động). Không loại bến cuối thì xe hết chuyến (ngừng gửi vị trí) bị báo mất tín hiệu: 65 cảnh báo → 2. Từ 14/12 mất tín hiệu còn bỏ qua xe chỉ còn 1–2 trạm tới bến cuối: cuối giờ chạy ban đêm nhiều xe tắt định vị ở đó (đo: 3/8 cảnh báo đêm 14/12 là trường hợp này).
 - Vòng đời: mỗi sự việc một dòng trong `alert`; mở khi điều kiện đúng (xe trễ nghiêm trọng cần giữ 3 phút, theo dõi ở `alert_candidate`), đóng khi điều kiện đã hết liên tục 2 phút (`ended_at` = lần cuối còn đúng). Không có khoảng chờ này thì cảnh báo tuyến nhấp nháy quanh ngưỡng (tuyến 108: mở/đóng 4 lần trong 3 phút).
 - Dashboard chỉ hiện cảnh báo được cập nhật trong 5 phút, để khi luồng xử lý dừng không còn hiện cảnh báo cũ như đang mở.
 - Test (chạy trong transaction rồi ROLLBACK, không để lại dữ liệu): `sh infra/sql/test_alerts.sh`. Thời gian chạy hàm: ~110 ms trên ~65 nghìn vị trí xe trong 70 phút.
