@@ -232,9 +232,21 @@ Kết quả 14/12/2026 (~1,4 triệu bản tin):
 
 Bão hòa từ 2 executor: mỗi topic chỉ có 3 partition và 8 nhân CPU dùng chung với Kafka, MinIO, TimescaleDB. Tải thật chỉ ~20–50 bản tin/giây, dư khoảng 200–500 lần.
 
-## Dùng hằng ngày: bật/tắt theo phiên
+## Dùng hằng ngày: bật/tắt từng luồng
 
-Trên Windows, từ thư mục repo:
+Hướng dẫn đầy đủ (RAM, điều kiện trước/sau khi bật) nằm trong file "Danh sách cú pháp.docx" của nhóm. Gõ được ở bất kỳ thư mục nào:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "D:\Document_from_C\2026.1\BigData\BigData_BusDelay\infra\bus.ps1" status
+# các lệnh khác thay "status" bằng: collector on|off, stream on|off, batch on|off [-Force], grafana on|off, off
+```
+
+- `stream` (Kafka, Connect, forwarder, Spark Streaming) và `batch` (Airflow) không bật cùng lúc; kho dữ liệu (MinIO, TimescaleDB) tự bật khi có luồng. Tắt luồng cuối cùng thì WSL2 tắt hẳn.
+- `batch off` từ chối nếu còn job Spark batch chạy dở (`-Force` để ép).
+- Trước khi tắt hẳn, mọi thành phần được đưa về 0, nên lần bật sau k3s không khởi động lại thứ không cần (bật Grafana từ trạng thái tắt: 99 → 36 giây). Sau mỗi lần đổi, script xoá bộ nhớ đệm trong WSL2 để Windows lấy lại RAM.
+- RAM Windows cấp cho WSL2 (đo 14/12): chỉ Grafana ~3,0–3,3 GB; batch + Grafana ~4,2 GB (khi job Spark chạy ~8–10 GB); stream + Grafana ~7–8 GB; bộ thu dữ liệu ~50 MB.
+
+Lệnh cũ theo phiên vẫn dùng được (gọi sang `bus.ps1`), từ thư mục repo:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File infra\session.ps1 realtime   # Kafka, Connect, forwarder, Spark Streaming, MinIO, TimescaleDB

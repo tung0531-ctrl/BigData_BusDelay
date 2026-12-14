@@ -32,6 +32,7 @@ Ghi ngắn các lần tối ưu đáng kể, kèm số đo trước/sau, để d
 | 14/12 | Cảnh báo | Cảnh báo mất tín hiệu báo cả xe đã hết chuyến; cảnh báo tuyến nhấp nháy quanh ngưỡng | Loại xe đã tới bến cuối (`trip_last_stop` từ GTFS); chỉ đóng cảnh báo khi điều kiện hết liên tục 2 phút | Mất tín hiệu: 65 → 2 cảnh báo; tuyến 108: 4 lần mở/đóng trong 3 phút → 1 sự việc. Hàm đánh giá ~110 ms/lô 20 giây |
 | 14/12 | Spark Batch: lịch sử | Mỗi năm phải ghi tay mã item ArcGIS; file 2020 nén Deflate64 và đổi tên cột ngay trong năm (`service_date`/`ServiceDate`, `Route`, `Stop`…), có dòng dính ký tự BOM | Tự tìm năm trên ArcGIS; giải nén bằng commons-compress; đọc từng file, chuẩn hoá tên cột; ngày lỗi thì bỏ và đếm | 2 năm → 7 năm (2020–2026): 92,4 triệu điểm đo theo lịch, Parquet 2,0 GiB + ZIP 2,3 GiB; ~5 phút/năm; bỏ 7 dòng hỏng / ~190 triệu dòng; phân tích ~20 phút |
 | 14/12 | Grafana: xem lại hành trình | Lấy mọi vị trí của mọi xe trong khoảng: 1 giờ = 55 nghìn điểm, 3,7 giây, trình duyệt vẽ chậm | Lấy mẫu đều tối đa ~60 điểm/xe (≥ 30 giây/điểm); biểu tượng ❗ lấy thẳng từ bảng `alert` | 55 nghìn → 20 nghìn điểm; 3,7 → 0,3 giây (1 giờ), 1,3 giây (4 giờ) |
+| 14/12 | Bật/tắt luồng | Chỉ chuyển được cả phiên; bật lại từ trạng thái tắt thì k3s khởi động lại cả Kafka, Spark của lần trước; WSL2 giữ bộ nhớ đệm lâu | Script `bus.ps1` bật/tắt từng luồng; đưa mọi thành phần về 0 trước khi tắt hẳn; xoá bộ nhớ đệm sau mỗi lần đổi | Bật Grafana từ trạng thái tắt: 99 → 36 giây; RAM Windows khi chỉ bật Grafana: 4,6 → 3,0–3,3 GB; tắt hết: 0 |
 
 ## 3. Bài học chung
 
