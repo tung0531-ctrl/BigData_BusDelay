@@ -24,12 +24,12 @@
     },
     "refresh": 1,
     "sort": 0,
-    "definition": "Trực tiếp hoặc mốc 15 phút có dữ liệu",
+    "definition": "Trực tiếp hoặc mốc 4 tiếng (giờ Boston) có dữ liệu, tối đa 7 ngày",
     "current": {
      "text": "Trực tiếp",
      "value": "0"
     },
-    "query": "select * from (\n  select 'Trực tiếp' as __text, 0::bigint as __value\n  union all\n  select to_char(b at time zone 'America/New_York', 'DD/MM HH24:MI'), extract(epoch from b)::bigint\n  from generate_series(time_bucket('15 minutes', (select min(ts) from vehicle_position)), now() - interval '15 minutes',\n                       interval '15 minutes') b\n  where exists (select 1 from vehicle_position p where p.ts >= b and p.ts < b + interval '15 minutes')) u\norder by __value = 0 desc, __value desc"
+    "query": "select * from (\n  select 'Trực tiếp' as __text, 0::bigint as __value\n  union all\n  select to_char(b at time zone 'America/New_York', 'DD/MM HH24:MI'), extract(epoch from b)::bigint\n  from generate_series(date_trunc('day', (now() - interval '7 days') at time zone 'America/New_York'),\n                       now() at time zone 'America/New_York', interval '4 hours') l,\n       lateral (select l at time zone 'America/New_York' as b) x\n  where b >= now() - interval '7 days' and b < now()\n    and exists (select 1 from vehicle_position p where p.ts >= b and p.ts < b + interval '4 hours')) u\norder by __value = 0 desc, __value desc"
    },
    {
     "name": "speed",
@@ -584,13 +584,66 @@
    }
   },
   {
+   "id": 108,
+   "type": "volkovlabs-echarts-panel",
+   "title": "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 7 ngày; con lăn để phóng to/thu nhỏ, kéo để dời; vạch vàng = giờ đang xem trên bản đồ)",
+   "description": "Mỗi điểm là 5 phút: độ trễ thực tế trung bình và lớn nhất của các lượt xe qua trạm (tuyến đang chọn ở bộ lọc), và số chuyến có lượt qua trạm. Giờ Boston. Phóng to một đoạn bất thường rồi chọn mốc gần nhất ở ô \"Phát lại từ\" để xem lại các xe trên bản đồ; vạch vàng cho biết bản đồ đang ở giờ nào.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 26,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       max(delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", count(distinct trip_id) as \"Số chuyến\"\nfrom stop_passage\nwhere pick(array[$route]::text[], route_id) and passed_ts > now() - interval '7 days'\n  and scheduled_ts > now() - interval '7 days 6 hours'\ngroup by 1 order by 1"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select t1 as clock from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
+    }
+   ],
+   "options": {
+    "renderer": "canvas",
+    "map": "none",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    },
+    "themeEditor": {
+     "name": "default",
+     "config": "{}"
+    },
+    "getOption": "const fmt = (v) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit',\n  hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(v));\nconst frame = context.panel.data.series.find((f) => f.refId === 'A');\nconst col = (name) => { const f = frame && frame.fields.find((x) => x.name === name); return f ? Array.from(f.values) : []; };\nconst t = col('time');\n// đoạn không có dữ liệu (stream tắt) > 10 phút: chèn điểm rỗng để đường bị ngắt, không nối thẳng qua\nconst pts = (name) => {\n  const v = col(name);\n  const out = [];\n  t.forEach((x, i) => {\n    if (i > 0 && x - t[i - 1] > 10 * 60e3) out.push([t[i - 1] + 5 * 60e3, null]);\n    out.push([x, v[i]]);\n  });\n  return out;\n};\nconst cf = context.panel.data.series.find((f) => f.refId === 'B');\nconst clock = cf && cf.fields.length && cf.fields[0].values.length ? Array.from(cf.fields[0].values)[0] : null;\n// giữ khung đang phóng to khi dashboard tự làm mới; mặc định: 24 giờ gần nhất\nconst last = t.length ? t[t.length - 1] : Date.now();\nlet zoom = { startValue: last - 24 * 3600e3, endValue: last };\nconst old = context.panel.chart.getOption();\nif (old && old.dataZoom && old.dataZoom.length && old.dataZoom[0].startValue != null) {\n  const z = old.dataZoom[0];\n  // đang xem tới cuối thì cửa sổ trượt theo dữ liệu mới; đang xem đoạn cũ thì giữ nguyên\n  const atEnd = z.endValue >= (old.series && old.series[0] && old.series[0].data.length\n    ? old.series[0].data[old.series[0].data.length - 1][0] : last) - 60e3;\n  zoom = atEnd ? { startValue: last - (z.endValue - z.startValue), endValue: last } : { startValue: z.startValue, endValue: z.endValue };\n}\nconst txt = { color: 'rgba(204, 204, 220, .85)' };\nreturn {\n  backgroundColor: 'transparent',\n  animation: false,\n  tooltip: {\n    trigger: 'axis',\n    formatter: (ps) => fmt(ps[0].value[0]) + ' (giờ Boston)<br/>' + ps.map((p) => p.marker + p.seriesName + ': '\n      + (p.value[1] == null ? '–' : Math.round(p.value[1] * 10) / 10)).join('<br/>'),\n  },\n  legend: { bottom: 0, textStyle: txt },\n  grid: { left: 50, right: 55, top: 25, bottom: 70 },\n  xAxis: { type: 'time', axisLabel: { ...txt, formatter: (v) => fmt(v), hideOverlap: true } },\n  yAxis: [\n    { type: 'value', name: 'phút', nameTextStyle: txt, axisLabel: txt, splitLine: { lineStyle: { color: 'rgba(204,204,220,.12)' } } },\n    { type: 'value', name: 'số chuyến', nameTextStyle: txt, axisLabel: txt, splitLine: { show: false } },\n  ],\n  dataZoom: [\n    { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...zoom },\n    { type: 'slider', xAxisIndex: 0, filterMode: 'none', bottom: 28, height: 18, labelFormatter: (v) => fmt(v), textStyle: txt, ...zoom },\n  ],\n  series: [\n    { name: 'Trễ TB (phút)', type: 'line', showSymbol: false, data: pts('Trễ TB (phút)'), color: '#5794F2', lineStyle: { width: 1.5 },\n      markLine: clock ? { symbol: 'none', silent: true, data: [{ xAxis: clock }], lineStyle: { color: '#FADE2A', type: 'dashed', width: 1.5 },\n                          label: { formatter: 'đang xem', color: '#FADE2A' } } : undefined },\n    { name: 'Trễ lớn nhất (phút)', type: 'line', showSymbol: false, data: pts('Trễ lớn nhất (phút)'), color: '#F2495C', lineStyle: { width: 1 } },\n    { name: 'Số chuyến', type: 'bar', yAxisIndex: 1, data: pts('Số chuyến'), color: 'rgba(115, 191, 105, .35)', barMaxWidth: 4 },\n  ],\n};"
+   }
+  },
+  {
    "id": 103,
    "type": "row",
    "title": "Thống kê độ trễ — tất cả xe, tuyến (không theo bộ lọc)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 27,
+    "y": 36,
     "w": 24,
     "h": 1
    },
@@ -607,7 +660,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 28,
+    "y": 37,
     "w": 8,
     "h": 10
    },
@@ -687,7 +740,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 28,
+    "y": 37,
     "w": 8,
     "h": 10
    },
@@ -767,7 +820,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 28,
+    "y": 37,
     "w": 8,
     "h": 10
    },
@@ -843,7 +896,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 38,
+    "y": 47,
     "w": 24,
     "h": 1
    },
@@ -860,7 +913,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 39,
+    "y": 48,
     "w": 8,
     "h": 10
    },
@@ -940,7 +993,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 39,
+    "y": 48,
     "w": 8,
     "h": 10
    },
@@ -1020,7 +1073,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 39,
+    "y": 48,
     "w": 8,
     "h": 10
    },
@@ -1096,7 +1149,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 49,
+    "y": 58,
     "w": 24,
     "h": 1
    },
@@ -1113,7 +1166,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 50,
+    "y": 59,
     "w": 8,
     "h": 10
    },
@@ -1190,7 +1243,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 50,
+    "y": 59,
     "w": 8,
     "h": 10
    },
@@ -1279,7 +1332,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 50,
+    "y": 59,
     "w": 8,
     "h": 10
    },
@@ -1364,7 +1417,7 @@
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 60,
+    "y": 69,
     "w": 24,
     "h": 1
    },
@@ -1380,7 +1433,7 @@
      },
      "gridPos": {
       "x": 15,
-      "y": 61,
+      "y": 70,
       "w": 9,
       "h": 9
      },
@@ -1451,7 +1504,7 @@
      },
      "gridPos": {
       "x": 15,
-      "y": 70,
+      "y": 79,
       "w": 9,
       "h": 8
      },
@@ -1483,7 +1536,7 @@
      },
      "gridPos": {
       "x": 0,
-      "y": 78,
+      "y": 87,
       "w": 14,
       "h": 9
      },
@@ -1576,7 +1629,7 @@
      },
      "gridPos": {
       "x": 14,
-      "y": 78,
+      "y": 87,
       "w": 10,
       "h": 9
      },
@@ -1680,7 +1733,7 @@
      },
      "gridPos": {
       "x": 0,
-      "y": 87,
+      "y": 96,
       "w": 12,
       "h": 9
      },
@@ -1725,64 +1778,6 @@
      }
     },
     {
-     "id": 9,
-     "type": "timeseries",
-     "title": "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 24 giờ qua)",
-     "description": "",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 12,
-      "y": 87,
-      "w": 12,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "time_series",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       max(delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", count(distinct trip_id) as \"Số chuyến\"\nfrom stop_passage where pick(array[$route]::text[], route_id) and $__timeFilter(passed_ts) group by 1 order by 1"
-      }
-     ],
-     "fieldConfig": {
-      "defaults": {
-       "custom": {
-        "lineWidth": 1
-       }
-      },
-      "overrides": [
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Số chuyến"
-        },
-        "properties": [
-         {
-          "id": "custom.axisPlacement",
-          "value": "right"
-         },
-         {
-          "id": "custom.drawStyle",
-          "value": "bars"
-         },
-         {
-          "id": "custom.fillOpacity",
-          "value": 20
-         }
-        ]
-       }
-      ]
-     }
-    },
-    {
      "id": 10,
      "type": "stat",
      "title": "Lượt qua trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
@@ -1793,7 +1788,7 @@
      },
      "gridPos": {
       "x": 0,
-      "y": 96,
+      "y": 105,
       "w": 6,
       "h": 9
      },

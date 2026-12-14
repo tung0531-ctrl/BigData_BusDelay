@@ -27,7 +27,14 @@ $repo = '/mnt/' + $win.Substring(0, 1).ToLower() + ($win.Substring(2) -replace '
 
 function Fail([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 function Test-Wsl { [bool]((wsl.exe -l --running) -match $distro) }
-function Invoke-Bus([string]$cmd) { wsl.exe -d $distro -u root -- sh -c "cd '$repo' && sh infra/bus.sh $cmd" }
+# WSL in ra UTF-8 (WSL_UTF8=1), nhưng PowerShell mặc định đọc output của chương trình theo bảng mã OEM (437) làm hỏng
+# chữ Việt ("tiến độ" -> "tiß║┐n ─æß╗Ö"): đọc theo UTF-8 trong lúc gọi rồi trả lại như cũ
+function Invoke-Bus([string]$cmd) {
+    $old = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    try { wsl.exe -d $distro -u root -- sh -c "cd '$repo' && sh infra/bus.sh $cmd" }
+    finally { [Console]::OutputEncoding = $old }
+}
 function Stop-KeepAlive {
     if (Test-Path $pidFile) {
         Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue | Where-Object Name -eq 'wsl' | Stop-Process

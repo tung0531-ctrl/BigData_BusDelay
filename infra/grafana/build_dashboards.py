@@ -137,14 +137,6 @@ from stop_passage where $__timeFilter(passed_ts) group by 1 order by 1""", fmt="
           fieldConfig={"defaults": {"custom": {"lineWidth": 1, "fillOpacity": 10}}, "overrides": [
               {"matcher": {"id": "byName", "options": "% lượt qua trạm trễ"},
                "properties": [{"id": "unit", "value": "percent"}, {"id": "custom.axisPlacement", "value": "right"}]}]}),
-    panel(9, "timeseries", "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 24 giờ qua)", 12, 33, 12, 9, """
-select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
-       max(delay_sec) / 60.0 as "Trễ lớn nhất (phút)", count(distinct trip_id) as "Số chuyến"
-from stop_passage where pick(array[$route]::text[], route_id) and $__timeFilter(passed_ts) group by 1 order by 1""", fmt="time_series",
-          fieldConfig={"defaults": {"custom": {"lineWidth": 1}}, "overrides": [
-              {"matcher": {"id": "byName", "options": "Số chuyến"},
-               "properties": [{"id": "custom.axisPlacement", "value": "right"},
-                              {"id": "custom.drawStyle", "value": "bars"}, {"id": "custom.fillOpacity", "value": 20}]}]}),
     stat(10, "Lượt qua trạm trễ trên 5 phút (thực tế, 1 giờ qua)", 0, """
 select 100.0 * avg((delay_sec > 300)::int) as "Tỷ lệ" from stop_passage
 where passed_ts > now() - interval '1 hour' and scheduled_ts > now() - interval '6 hours'""",
@@ -182,16 +174,20 @@ def variables():
     multi = {"type": "query", "datasource": DS, "multi": True, "includeAll": True, "allValue": "'__all'",
              "current": {"text": ["All"], "value": ["$__all"]}, "sort": 0}
     return [
-        # mốc phát lại: các mốc 15 phút có dữ liệu vị trí xe (giờ Boston), mới nhất trước; giá trị = epoch giây, 0 = trực tiếp
+        # mốc phát lại (yêu cầu 15/12): 0h, 4h, 8h… giờ Boston trong 7 ngày qua, chỉ mốc có dữ liệu vị trí xe trong 4 tiếng
+        # đó; mới nhất trước; giá trị = epoch giây, 0 = trực tiếp
         {"name": "play", "label": "Phát lại từ", "type": "query", "datasource": DS, "refresh": 1, "sort": 0,
-         "definition": "Trực tiếp hoặc mốc 15 phút có dữ liệu", "current": {"text": "Trực tiếp", "value": "0"},
+         "definition": "Trực tiếp hoặc mốc 4 tiếng (giờ Boston) có dữ liệu, tối đa 7 ngày",
+         "current": {"text": "Trực tiếp", "value": "0"},
          "query": """select * from (
   select 'Trực tiếp' as __text, 0::bigint as __value
   union all
   select to_char(b at time zone 'America/New_York', 'DD/MM HH24:MI'), extract(epoch from b)::bigint
-  from generate_series(time_bucket('15 minutes', (select min(ts) from vehicle_position)), now() - interval '15 minutes',
-                       interval '15 minutes') b
-  where exists (select 1 from vehicle_position p where p.ts >= b and p.ts < b + interval '15 minutes')) u
+  from generate_series(date_trunc('day', (now() - interval '7 days') at time zone 'America/New_York'),
+                       now() at time zone 'America/New_York', interval '4 hours') l,
+       lateral (select l at time zone 'America/New_York' as b) x
+  where b >= now() - interval '7 days' and b < now()
+    and exists (select 1 from vehicle_position p where p.ts >= b and p.ts < b + interval '4 hours')) u
 order by __value = 0 desc, __value desc"""},
         {"name": "speed", "label": "Tốc độ", "type": "custom", "query": "1x : 1,10x : 10,30x : 30,60x : 60",
          "current": {"text": "1x", "value": "1"}},
@@ -308,7 +304,73 @@ from map_points({F_SEL}) order by ts"""
 FLAG_SQL = """select lat as latitude, lon as longitude, vehicle_id as "Xe", route_id as "Tuyến", alert as "Cảnh báo",
        detail as "Chi tiết" from map_flags('{k}', """ + F_SEL + ")"
 
-y_stats = 27
+y_stats = 36
+# Biểu đồ độ trễ theo thời gian ngay dưới bản đồ (yêu cầu 15/12): 7 ngày = khoảng phát lại; con lăn phóng to/thu nhỏ, kéo để
+# dời khung (plugin Business Charts / ECharts, cài bằng infra/grafana/deploy.sh); vạch vàng = giờ đang xem trên bản đồ.
+TREND_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
+       max(delay_sec) / 60.0 as "Trễ lớn nhất (phút)", count(distinct trip_id) as "Số chuyến"
+from stop_passage
+where pick(array[$route]::text[], route_id) and passed_ts > now() - interval '7 days'
+  and scheduled_ts > now() - interval '7 days 6 hours'
+group by 1 order by 1"""
+TREND_JS = r"""
+const fmt = (v) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(v));
+const frame = context.panel.data.series.find((f) => f.refId === 'A');
+const col = (name) => { const f = frame && frame.fields.find((x) => x.name === name); return f ? Array.from(f.values) : []; };
+const t = col('time');
+// đoạn không có dữ liệu (stream tắt) > 10 phút: chèn điểm rỗng để đường bị ngắt, không nối thẳng qua
+const pts = (name) => {
+  const v = col(name);
+  const out = [];
+  t.forEach((x, i) => {
+    if (i > 0 && x - t[i - 1] > 10 * 60e3) out.push([t[i - 1] + 5 * 60e3, null]);
+    out.push([x, v[i]]);
+  });
+  return out;
+};
+const cf = context.panel.data.series.find((f) => f.refId === 'B');
+const clock = cf && cf.fields.length && cf.fields[0].values.length ? Array.from(cf.fields[0].values)[0] : null;
+// giữ khung đang phóng to khi dashboard tự làm mới; mặc định: 24 giờ gần nhất
+const last = t.length ? t[t.length - 1] : Date.now();
+let zoom = { startValue: last - 24 * 3600e3, endValue: last };
+const old = context.panel.chart.getOption();
+if (old && old.dataZoom && old.dataZoom.length && old.dataZoom[0].startValue != null) {
+  const z = old.dataZoom[0];
+  // đang xem tới cuối thì cửa sổ trượt theo dữ liệu mới; đang xem đoạn cũ thì giữ nguyên
+  const atEnd = z.endValue >= (old.series && old.series[0] && old.series[0].data.length
+    ? old.series[0].data[old.series[0].data.length - 1][0] : last) - 60e3;
+  zoom = atEnd ? { startValue: last - (z.endValue - z.startValue), endValue: last } : { startValue: z.startValue, endValue: z.endValue };
+}
+const txt = { color: 'rgba(204, 204, 220, .85)' };
+return {
+  backgroundColor: 'transparent',
+  animation: false,
+  tooltip: {
+    trigger: 'axis',
+    formatter: (ps) => fmt(ps[0].value[0]) + ' (giờ Boston)<br/>' + ps.map((p) => p.marker + p.seriesName + ': '
+      + (p.value[1] == null ? '–' : Math.round(p.value[1] * 10) / 10)).join('<br/>'),
+  },
+  legend: { bottom: 0, textStyle: txt },
+  grid: { left: 50, right: 55, top: 25, bottom: 70 },
+  xAxis: { type: 'time', axisLabel: { ...txt, formatter: (v) => fmt(v), hideOverlap: true } },
+  yAxis: [
+    { type: 'value', name: 'phút', nameTextStyle: txt, axisLabel: txt, splitLine: { lineStyle: { color: 'rgba(204,204,220,.12)' } } },
+    { type: 'value', name: 'số chuyến', nameTextStyle: txt, axisLabel: txt, splitLine: { show: false } },
+  ],
+  dataZoom: [
+    { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...zoom },
+    { type: 'slider', xAxisIndex: 0, filterMode: 'none', bottom: 28, height: 18, labelFormatter: (v) => fmt(v), textStyle: txt, ...zoom },
+  ],
+  series: [
+    { name: 'Trễ TB (phút)', type: 'line', showSymbol: false, data: pts('Trễ TB (phút)'), color: '#5794F2', lineStyle: { width: 1.5 },
+      markLine: clock ? { symbol: 'none', silent: true, data: [{ xAxis: clock }], lineStyle: { color: '#FADE2A', type: 'dashed', width: 1.5 },
+                          label: { formatter: 'đang xem', color: '#FADE2A' } } : undefined },
+    { name: 'Trễ lớn nhất (phút)', type: 'line', showSymbol: false, data: pts('Trễ lớn nhất (phút)'), color: '#F2495C', lineStyle: { width: 1 } },
+    { name: 'Số chuyến', type: 'bar', yAxisIndex: 1, data: pts('Số chuyến'), color: 'rgba(115, 191, 105, .35)', barMaxWidth: 4 },
+  ],
+};
+""".strip()
 LEGEND = ('<div style="text-align:center;font-size:15px">' + " &nbsp;·&nbsp; ".join(
     f'<span style="color:{c}">{m}</span> {t}' for m, c, t in [
         ("●", "#5794F2", "Sớm"), ("●", "#73BF69", "Đúng giờ"), ("●", "#FF9830", "Trễ nhẹ"),
@@ -365,6 +427,14 @@ from map_points({F_SEL})""",
                        flag_layer("Đứng yên", "C", "yellow", "left")]})
     | {"targets": [target(MAP_SQL), dict(target(FLAG_SQL.replace("{k}", "vehicle_late")), refId="B"),
                    dict(target(FLAG_SQL.replace("{k}", "stationary")), refId="C")]},
+    panel(108, "volkovlabs-echarts-panel", "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 7 ngày; con lăn để "
+                 "phóng to/thu nhỏ, kéo để dời; vạch vàng = giờ đang xem trên bản đồ)", 0, 26, 24, 10, TREND_SQL,
+          desc="Mỗi điểm là 5 phút: độ trễ thực tế trung bình và lớn nhất của các lượt xe qua trạm (tuyến đang chọn ở bộ lọc), "
+               "và số chuyến có lượt qua trạm. Giờ Boston. Phóng to một đoạn bất thường rồi chọn mốc gần nhất ở ô \"Phát lại từ\" "
+               "để xem lại các xe trên bản đồ; vạch vàng cho biết bản đồ đang ở giờ nào.",
+          options={"renderer": "canvas", "map": "none", "editorMode": "code", "editor": {"format": "auto"},
+                   "themeEditor": {"name": "default", "config": "{}"}, "getOption": TREND_JS})
+    | {"targets": [target(TREND_SQL), dict(target(f"select t1 as clock from view_window({WIN})"), refId="B")]},
     row(103, "Thống kê độ trễ — tất cả xe, tuyến (không theo bộ lọc)", y_stats),
     *stats_tables(110, y_stats + 1, F_ALL, "Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc."),
     row(104, "Thống kê độ trễ — theo bộ lọc đang chọn (tuyến, mã xe, trạng thái)", y_stats + 11),
