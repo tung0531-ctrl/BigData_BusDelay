@@ -31,13 +31,18 @@ CREATE OR REPLACE FUNCTION had_alert(v text, k text, t timestamptz) RETURNS bool
                  AND coalesce(a.ended_at, a.updated_at) >= t) $$;
 
 -- Cửa sổ quan sát. Mốc kết thúc ~ bây giờ = xem trực tiếp: bản đồ hiện vị trí hiện tại, thống kê tính từ 0h hôm nay
--- (giờ Boston). Ngược lại = xem lại trong khoảng [t_from, t_to].
+-- (giờ Boston). Ngược lại = phát lại: [t_from = mốc bắt đầu, t_to = giờ đang phát (play_clock)].
 CREATE OR REPLACE FUNCTION view_window(t_from timestamptz, t_to timestamptz)
 RETURNS TABLE (live boolean, t0 timestamptz, t1 timestamptz) LANGUAGE sql STABLE AS $$
   SELECT l,
          CASE WHEN l THEN date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York' ELSE t_from END,
          CASE WHEN l THEN now() ELSE t_to END
   FROM (SELECT t_to > now() - INTERVAL '1 minute' AS l) x $$;
+
+-- Giờ đang phát khi phát lại (quyết định 14/12 tối): p = mốc bắt đầu (epoch giây; 0 = xem trực tiếp), s = lúc bắt đầu
+-- phát (epoch, biến ẩn Grafana tính khi tải trang/đổi mốc/đổi tốc độ), k = tốc độ. Đuổi kịp hiện tại thì thành trực tiếp.
+CREATE OR REPLACE FUNCTION play_clock(p bigint, s bigint, k integer) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN p = 0 THEN now() ELSE least(now(), to_timestamp(p) + (now() - to_timestamp(s)) * k) END $$;
 
 -- Lọc theo trạng thái: khớp mức trễ, hoặc khớp cờ
 CREATE OR REPLACE FUNCTION status_match(statuses text[], s text, abnormal boolean, stationary boolean)
@@ -60,70 +65,50 @@ CREATE OR REPLACE FUNCTION passage_status(d integer, trip text) RETURNS text LAN
               WHEN EXISTS (SELECT 1 FROM trip_last_stop t WHERE t.trip_id = trip) THEN 'on_time'
               ELSE 'unknown' END $$;
 
--- Điểm trên bản đồ. Trực tiếp: mỗi xe một điểm (vị trí mới nhất trong 5 phút; xe mất tín hiệu ở vị trí cuối đã biết).
--- Xem lại: vệt đường đi, mỗi xe tối đa ~60 điểm trong khoảng (lấy mẫu đều, ít nhất 30 giây/điểm), trạng thái tại
--- từng thời điểm. (Mọi xe trong 1 giờ: ~20 nghìn điểm; nhiều hơn thì trình duyệt vẽ chậm.)
--- Độ trễ/màu: THỰC TẾ (trip_passage). Dự đoán (delay_event) chỉ để hiện trạm kế tiếp + giờ dự kiến khi xem trực tiếp.
+-- Điểm trên bản đồ: ảnh chụp tại thời điểm c = giờ đang xem (trực tiếp: bây giờ; phát lại: giờ đang phát). Mỗi xe một
+-- điểm: vị trí mới nhất trong 5 phút trước c; xe đang mất tín hiệu ở vị trí cuối đã biết. Cảnh báo "đang mở tại c":
+-- bắt đầu trước c và (chưa đóng, còn được cập nhật trong 5 phút trước c, hoặc đóng sau c).
+-- Độ trễ/màu: THỰC TẾ (trip_passage). Dự đoán (delay_event) chỉ để hiện trạm kế tiếp + giờ dự kiến (tính tới c).
+DROP FUNCTION IF EXISTS map_flags(text, timestamptz, timestamptz, text[], text[], text[]);
 DROP FUNCTION IF EXISTS map_points(timestamptz, timestamptz, text[], text[], text[]);
 CREATE FUNCTION map_points(t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
 RETURNS TABLE (ts timestamptz, lat double precision, lon double precision, vehicle_id text, route_id text,
                delay_min numeric, status text, abnormal boolean, stationary boolean,
-               passed_stop text, passed_at timestamptz, next_stop text, next_eta timestamptz)
+               passed_stop text, passed_at timestamptz, next_stop text, next_eta timestamptz, at_ts timestamptz)
 LANGUAGE sql STABLE AS $$
-WITH w AS (SELECT * FROM view_window(t_from, t_to)),
--- ---- trực tiếp
+WITH w AS (SELECT live, t1 AS c FROM view_window(t_from, t_to)),
+act AS (SELECT a.vehicle_id, a.kind FROM alert a, w
+        WHERE a.vehicle_id IS NOT NULL AND a.started_at <= w.c
+          AND ((a.ended_at IS NULL AND a.updated_at > w.c - INTERVAL '5 minutes') OR a.ended_at >= w.c)),
 cur AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
-        FROM vehicle_position p, w WHERE w.live AND p.ts > now() - INTERVAL '5 minutes'
+        FROM vehicle_position p, w WHERE p.ts > w.c - INTERVAL '5 minutes' AND p.ts <= w.c
         ORDER BY p.vehicle_id, p.ts DESC),
-open_a AS (SELECT a.vehicle_id, a.kind FROM alert a, w
-           WHERE w.live AND a.ended_at IS NULL AND a.updated_at > now() - INTERVAL '5 minutes' AND a.vehicle_id IS NOT NULL),
 lost AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
-         FROM vehicle_position p JOIN open_a a ON a.vehicle_id = p.vehicle_id AND a.kind = 'signal_lost'
-         WHERE p.ts > now() - INTERVAL '70 minutes' AND p.vehicle_id NOT IN (SELECT vehicle_id FROM cur)
+         FROM w, vehicle_position p JOIN act a ON a.vehicle_id = p.vehicle_id AND a.kind = 'signal_lost'
+         WHERE p.ts > w.c - INTERVAL '70 minutes' AND p.ts <= w.c AND p.vehicle_id NOT IN (SELECT vehicle_id FROM cur)
          ORDER BY p.vehicle_id, p.ts DESC),
-live_pts AS (
-  SELECT c.ts, c.lat, c.lon, c.vehicle_id, c.route_id, d.delay_sec, passage_status(d.delay_sec, c.trip_id) AS status,
+pts AS (
+  -- chuyến chưa qua trạm nào: trực tiếp dùng lịch đang nạp (trip_last_stop) để phân biệt Không rõ; phát lại ngày cũ
+  -- không còn lịch đó nên coi là Đúng giờ
+  SELECT c.ts, c.lat, c.lon, c.vehicle_id, c.route_id, d.delay_sec,
+         CASE WHEN d.delay_sec IS NOT NULL OR w.live THEN passage_status(d.delay_sec, c.trip_id)
+              WHEN c.trip_id IS NOT NULL THEN 'on_time' ELSE 'unknown' END AS status,
          d.stop_id AS passed_stop, d.passed_ts AS passed_at, n.stop_id AS next_stop, n.predicted_ts AS next_eta
-  FROM cur c
+  FROM w, cur c
   LEFT JOIN LATERAL trip_passage(c.trip_id, c.ts) d ON true
-  LEFT JOIN LATERAL (SELECT e.stop_id, e.predicted_ts FROM delay_event e
-                     WHERE e.trip_id = c.trip_id AND e.ts > now() - INTERVAL '10 minutes'
+  LEFT JOIN LATERAL (SELECT e.stop_id, e.predicted_ts FROM delay_event e, w
+                     WHERE e.trip_id = c.trip_id AND e.ts <= w.c AND e.ts > w.c - INTERVAL '10 minutes'
                      ORDER BY e.ts DESC LIMIT 1) n ON true
   UNION ALL
   SELECT l.ts, l.lat, l.lon, l.vehicle_id, l.route_id, NULL, 'lost', NULL, NULL, NULL, NULL FROM lost l),
--- ---- xem lại
-rng AS (SELECT DISTINCT ON (p.vehicle_id, time_bucket(greatest(INTERVAL '30 seconds', (w.t1 - w.t0) / 60), p.ts))
-               p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
-        FROM vehicle_position p, w
-        WHERE NOT w.live AND p.ts BETWEEN w.t0 AND w.t1 AND pick(routes, p.route_id) AND pick(vehicles, p.vehicle_id)
-        ORDER BY p.vehicle_id, time_bucket(greatest(INTERVAL '30 seconds', (w.t1 - w.t0) / 60), p.ts), p.ts DESC),
-rng_pts AS (
-  SELECT r.ts, r.lat, r.lon, r.vehicle_id, r.route_id, d.delay_sec,
-         CASE WHEN d.delay_sec IS NOT NULL THEN delay_status(d.delay_sec)
-              WHEN r.trip_id IS NOT NULL THEN 'on_time' ELSE 'unknown' END AS status,
-         d.stop_id, d.passed_ts, NULL::text, NULL::timestamptz
-  FROM rng r LEFT JOIN LATERAL trip_passage(r.trip_id, r.ts) d ON true
-  UNION ALL  -- nơi xe mất tín hiệu: vị trí cuối trước khi mất
-  SELECT p.ts, p.lat, p.lon, a.vehicle_id, a.route_id, NULL, 'lost', NULL, NULL, NULL, NULL
-  FROM w, alert a CROSS JOIN LATERAL (SELECT q.ts, q.lat, q.lon FROM vehicle_position q
-                                       WHERE q.vehicle_id = a.vehicle_id AND q.ts <= a.started_at
-                                         AND q.ts > a.started_at - INTERVAL '70 minutes'
-                                       ORDER BY q.ts DESC LIMIT 1) p
-  WHERE NOT w.live AND a.kind = 'signal_lost' AND a.started_at BETWEEN w.t0 AND w.t1
-    AND pick(routes, a.route_id) AND pick(vehicles, a.vehicle_id)),
-pts AS (
-  SELECT x.*, (SELECT w.live FROM w) AS live FROM live_pts x
-  UNION ALL SELECT y.*, false FROM rng_pts y),
 flagged AS (
   SELECT p.*,
-         p.status <> 'lost' AND CASE WHEN p.live THEN EXISTS (SELECT 1 FROM open_a a WHERE a.vehicle_id = p.vehicle_id AND a.kind = 'vehicle_late')
-                                     ELSE had_alert(p.vehicle_id, 'vehicle_late', p.ts) END AS abnormal,
-         p.status <> 'lost' AND CASE WHEN p.live THEN EXISTS (SELECT 1 FROM open_a a WHERE a.vehicle_id = p.vehicle_id AND a.kind = 'stationary')
-                                     ELSE had_alert(p.vehicle_id, 'stationary', p.ts) END AS stationary
+         p.status <> 'lost' AND EXISTS (SELECT 1 FROM act a WHERE a.vehicle_id = p.vehicle_id AND a.kind = 'vehicle_late') AS abnormal,
+         p.status <> 'lost' AND EXISTS (SELECT 1 FROM act a WHERE a.vehicle_id = p.vehicle_id AND a.kind = 'stationary') AS stationary
   FROM pts p WHERE pick(routes, p.route_id) AND pick(vehicles, p.vehicle_id))
 SELECT f.ts, f.lat, f.lon, f.vehicle_id, f.route_id, round(f.delay_sec / 60.0, 1), f.status, f.abnormal, f.stationary,
-       coalesce(sp.stop_name, f.passed_stop), f.passed_at, coalesce(sn.stop_name, f.next_stop), f.next_eta
-FROM flagged f
+       coalesce(sp.stop_name, f.passed_stop), f.passed_at, coalesce(sn.stop_name, f.next_stop), f.next_eta, w.c
+FROM w, flagged f
 LEFT JOIN gtfs_stop sp ON sp.stop_id = f.passed_stop
 LEFT JOIN gtfs_stop sn ON sn.stop_id = f.next_stop
 WHERE status_match(statuses, f.status, f.abnormal, f.stationary)
@@ -183,23 +168,19 @@ LANGUAGE sql STABLE AS $$
   FROM r GROUP BY k
 $$;
 
--- Biểu tượng ❗ trên bản đồ: kind = vehicle_late (trễ bất thường, đỏ) hoặc stationary (đứng yên, vàng).
--- Trực tiếp: xe đang hiện trên bản đồ có cờ. Xem lại: mỗi cảnh báo trong khoảng một biểu tượng, tại vị trí lúc bắt đầu.
-CREATE OR REPLACE FUNCTION map_flags(k text, t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
+-- Biểu tượng ❗ trên bản đồ: kind = vehicle_late (trễ bất thường, đỏ) hoặc stationary (đứng yên, vàng), tại vị trí xe
+-- trên bản đồ (trực tiếp hoặc giờ đang phát), kèm chi tiết cảnh báo đang mở lúc đó.
+CREATE FUNCTION map_flags(k text, t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
 RETURNS TABLE (lat double precision, lon double precision, vehicle_id text, route_id text, alert text, detail text)
 LANGUAGE sql STABLE AS $$
-  WITH w AS (SELECT * FROM view_window(t_from, t_to))
-  SELECT m.lat, m.lon, m.vehicle_id, m.route_id, status_label(CASE k WHEN 'vehicle_late' THEN 'abnormal' ELSE k END), a.detail
-  FROM w, map_points(t_from, t_to, routes, vehicles, statuses) m
-  LEFT JOIN alert a ON a.vehicle_id = m.vehicle_id AND a.kind = k AND a.ended_at IS NULL
-  WHERE w.live AND CASE k WHEN 'vehicle_late' THEN m.abnormal ELSE m.stationary END
-  UNION ALL
-  SELECT p.lat, p.lon, a.vehicle_id, a.route_id, status_label(CASE k WHEN 'vehicle_late' THEN 'abnormal' ELSE k END), a.detail
-  FROM w, alert a CROSS JOIN LATERAL (SELECT q.lat, q.lon FROM vehicle_position q
-                                       WHERE q.vehicle_id = a.vehicle_id AND q.ts <= greatest(a.started_at, w.t0)
-                                         AND q.ts > greatest(a.started_at, w.t0) - INTERVAL '10 minutes'
-                                       ORDER BY q.ts DESC LIMIT 1) p
-  WHERE NOT w.live AND a.kind = k AND a.started_at <= w.t1 AND coalesce(a.ended_at, a.updated_at) >= w.t0
-    AND pick(routes, a.route_id) AND pick(vehicles, a.vehicle_id)
-    AND ('__all' = ANY(statuses) OR (CASE k WHEN 'vehicle_late' THEN 'abnormal' ELSE k END) = ANY(statuses))
+  SELECT m.lat, m.lon, m.vehicle_id, m.route_id, status_label(CASE k WHEN 'vehicle_late' THEN 'abnormal' ELSE k END),
+         (SELECT a.detail FROM alert a WHERE a.vehicle_id = m.vehicle_id AND a.kind = k AND a.started_at <= m.at_ts
+          ORDER BY a.started_at DESC LIMIT 1)
+  FROM map_points(t_from, t_to, routes, vehicles, statuses) m
+  WHERE CASE k WHEN 'vehicle_late' THEN m.abnormal ELSE m.stationary END
 $$;
+
+-- Màu ô so sánh (bảng Grafana, tuỳ chọn "Styling from field"): xanh nếu thấp hơn mốc (ít trễ hơn TB các năm), đỏ nếu cao hơn.
+CREATE OR REPLACE FUNCTION cmp_style(v numeric, base numeric) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN v IS NULL OR base IS NULL OR v = base THEN '{}'
+              WHEN v < base THEN '{"color": "#73BF69"}' ELSE '{"color": "#F2495C"}' END $$;

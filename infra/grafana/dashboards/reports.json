@@ -236,7 +236,7 @@
       "lineWidth": 2,
       "pointSize": 4,
       "showPoints": "always",
-      "spanNulls": false
+      "spanNulls": true
      }
     },
     "overrides": [
@@ -368,7 +368,7 @@
       "lineWidth": 2,
       "pointSize": 4,
       "showPoints": "always",
-      "spanNulls": false
+      "spanNulls": true
      }
     },
     "overrides": [
@@ -468,7 +468,7 @@
   {
    "id": 55,
    "type": "row",
-   "title": "Báo cáo khác (giữ tạm, chờ duyệt)",
+   "title": "Báo cáo về độ trễ khác",
    "collapsed": false,
    "gridPos": {
     "x": 0,
@@ -489,7 +489,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 22,
+    "y": 31,
     "w": 12,
     "h": 9
    },
@@ -538,7 +538,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 22,
+    "y": 31,
     "w": 12,
     "h": 9
    },
@@ -580,14 +580,14 @@
    "id": 3,
    "type": "table",
    "title": "20 tuyến có tỷ lệ trễ cao nhất",
-   "description": "",
+   "description": "P90 = 90% số lượt đo có độ trễ không quá giá trị này (chỉ 10% lượt trễ hơn); cho biết lúc tệ thì trễ tới đâu, điều mà trung bình hay trung vị không thấy.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 0,
-    "y": 31,
+    "y": 40,
     "w": 8,
     "h": 11
    },
@@ -601,7 +601,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select route_id as \"Tuyến\", late_rate_pct as \"% trễ\", median_delay_min as \"Trung vị (phút)\",\n       p90_delay_min as \"P90 (phút)\", n as \"Số điểm đo\"\nfrom report_route order by late_rate_pct desc limit 20"
+     "rawSql": "select route_id as \"Tuyến\", late_rate_pct as \"% trễ\", median_delay_min as \"Trung vị (phút)\",\n       p90_delay_min as \"90% lượt trễ không quá (phút)\", n as \"Số điểm đo\"\nfrom report_route order by late_rate_pct desc limit 20"
     }
    ],
    "options": {
@@ -616,14 +616,14 @@
    "id": 4,
    "type": "table",
    "title": "Điểm nghẽn: mốc thời gian hay trễ nhất",
-   "description": "Mốc thời gian (time point) có ít nhất 500 điểm đo.",
+   "description": "Mốc thời gian (time point) = trạm mốc MBTA dùng để đo đúng giờ; chỉ các mốc có ít nhất 500 điểm đo. P90 = 90% số lượt đo có độ trễ không quá giá trị này (chỉ 10% lượt trễ hơn); cho biết lúc tệ thì trễ tới đâu, điều mà trung bình hay trung vị không thấy.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 8,
-    "y": 31,
+    "y": 40,
     "w": 8,
     "h": 11
    },
@@ -637,7 +637,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select route_id as \"Tuyến\", time_point_id as \"Mốc\", stop_id as \"Trạm\", late_rate_pct as \"% trễ\",\n       p90_delay_min as \"P90 (phút)\", n as \"Số điểm đo\"\nfrom report_stop order by late_rate_pct desc limit 30"
+     "rawSql": "select route_id as \"Tuyến\", time_point_id as \"Mốc\", stop_id as \"Trạm\", late_rate_pct as \"% trễ\",\n       p90_delay_min as \"90% lượt trễ không quá (phút)\", n as \"Số điểm đo\"\nfrom report_stop order by late_rate_pct desc limit 30"
     }
    ],
    "options": {
@@ -651,15 +651,15 @@
   {
    "id": 5,
    "type": "table",
-   "title": "Dồn xe: tuyến hay bị dồn nhất",
-   "description": "Dồn xe: giãn cách thực tế dưới 25% giãn cách theo lịch (tuyến chạy theo giãn cách, standard_type = Headway).",
+   "title": "Dồn xe: tuyến hay có xe sau bám sát xe trước nhất",
+   "description": "Tuyến chạy dày được MBTA quản lý theo khoảng cách giữa 2 xe liên tiếp (vd cứ 8 phút một xe) thay vì giờ cố định. Dồn xe = xe sau tới trạm quá sát xe trước: khoảng cách thực tế dưới 1/4 khoảng cách kế hoạch (vd kế hoạch 8 phút mà xe sau tới chỉ 2 phút sau xe trước). Hệ quả: 2 xe đi liền nhau, sau đó là một khoảng trống dài khiến khách chờ lâu. Cột khoảng cách thực tế / kế hoạch: 1 = đúng kế hoạch, càng nhỏ càng sát nhau.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 16,
-    "y": 31,
+    "y": 40,
     "w": 8,
     "h": 11
    },
@@ -673,7 +673,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select route_id as \"Tuyến\", bunching_rate_pct as \"% lượt dồn xe\", median_headway_ratio as \"Giãn cách thực/lịch (trung vị)\",\n       n as \"Số điểm đo\"\nfrom report_bunching order by bunching_rate_pct desc limit 20"
+     "rawSql": "select route_id as \"Tuyến\", bunching_rate_pct as \"% lượt xe tới quá sát xe trước\",\n       median_headway_ratio as \"Khoảng cách thực tế / kế hoạch (trung vị)\",\n       n as \"Số điểm đo\"\nfrom report_bunching order by bunching_rate_pct desc limit 20"
     }
    ],
    "options": {
@@ -685,67 +685,18 @@
    }
   },
   {
-   "id": 6,
+   "id": 7,
    "type": "barchart",
-   "title": "Thời tiết: tỷ lệ trễ trên 5 phút",
-   "description": "Tuyết: snowfall > 0; mưa: lượng mưa ≥ 0,5 mm/giờ; còn lại khô ráo. Chỉ là mối liên quan, không chứng minh thời tiết là nguyên nhân (giờ cao điểm, mùa… cũng ảnh hưởng).",
+   "title": "Tỷ lệ lượt xe trễ trên 5 phút theo khung giờ trong ngày, chia theo thời tiết (ngày thường, gộp 2020–2026)",
+   "description": "Gộp mọi năm đã batch (2020–2026) rồi chia theo giờ, nên mỗi ô (giờ × thời tiết) đủ nhiều điểm đo, kể cả tuyết. So sánh trong cùng khung giờ để bớt lẫn ảnh hưởng của giờ cao điểm. Tuyết: có tuyết rơi trong giờ đó; mưa: lượng mưa ≥ 0,5 mm/giờ; còn lại khô ráo. Chỉ là mối liên quan, không chứng minh thời tiết là nguyên nhân.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 0,
-    "y": 42,
-    "w": 8,
-    "h": 9
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select weather as \"Thời tiết\", late_rate_pct as \"Tỷ lệ trễ\" from report_weather order by late_rate_pct"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percent",
-     "custom": {
-      "fillOpacity": 80
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "xField": "Thời tiết",
-    "orientation": "auto",
-    "showValue": "never",
-    "barWidth": 0.8,
-    "legend": {
-     "showLegend": true,
-     "displayMode": "list",
-     "placement": "bottom"
-    }
-   }
-  },
-  {
-   "id": 7,
-   "type": "barchart",
-   "title": "Thời tiết theo giờ (ngày thường): tỷ lệ trễ trên 5 phút",
-   "description": "So sánh trong cùng khung giờ để bớt lẫn ảnh hưởng của giờ cao điểm. Ô trống: dưới 200 điểm đo.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 42,
-    "w": 16,
+    "y": 22,
+    "w": 24,
     "h": 9
    },
    "targets": [
