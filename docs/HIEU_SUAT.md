@@ -30,6 +30,8 @@ Ghi ngắn các lần tối ưu đáng kể, kèm số đo trước/sau, để d
 | 14/12 | TimescaleDB | Chỉ có độ trễ dự đoán | Thêm `stop_arrival` (continuous aggregate): độ trễ thực tế ước lượng | Dự đoán 25,7% trễ > 5 phút, thực tế 30,4%: dự đoán của MBTA hơi lạc quan |
 | 14/12 | Spark Batch | Spark tự broadcast bảng lớn, driver hết RAM | Tắt broadcast tự động trong job nặng; `submit.sh` chỉnh được RAM driver | OOMKilled → chạy xong |
 | 14/12 | Cảnh báo | Cảnh báo mất tín hiệu báo cả xe đã hết chuyến; cảnh báo tuyến nhấp nháy quanh ngưỡng | Loại xe đã tới bến cuối (`trip_last_stop` từ GTFS); chỉ đóng cảnh báo khi điều kiện hết liên tục 2 phút | Mất tín hiệu: 65 → 2 cảnh báo; tuyến 108: 4 lần mở/đóng trong 3 phút → 1 sự việc. Hàm đánh giá ~110 ms/lô 20 giây |
+| 14/12 | Spark Batch: lịch sử | Mỗi năm phải ghi tay mã item ArcGIS; file 2020 nén Deflate64 và đổi tên cột ngay trong năm (`service_date`/`ServiceDate`, `Route`, `Stop`…), có dòng dính ký tự BOM | Tự tìm năm trên ArcGIS; giải nén bằng commons-compress; đọc từng file, chuẩn hoá tên cột; ngày lỗi thì bỏ và đếm | 2 năm → 7 năm (2020–2026): 92,4 triệu điểm đo theo lịch, Parquet 2,0 GiB + ZIP 2,3 GiB; ~5 phút/năm; bỏ 7 dòng hỏng / ~190 triệu dòng; phân tích ~20 phút |
+| 14/12 | Grafana: xem lại hành trình | Lấy mọi vị trí của mọi xe trong khoảng: 1 giờ = 55 nghìn điểm, 3,7 giây, trình duyệt vẽ chậm | Lấy mẫu đều tối đa ~60 điểm/xe (≥ 30 giây/điểm); biểu tượng ❗ lấy thẳng từ bảng `alert` | 55 nghìn → 20 nghìn điểm; 3,7 → 0,3 giây (1 giờ), 1,3 giây (4 giờ) |
 
 ## 3. Bài học chung
 

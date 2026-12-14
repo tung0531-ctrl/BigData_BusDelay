@@ -9,13 +9,475 @@
  "schemaVersion": 41,
  "refresh": "",
  "time": {
-  "from": "now-7d",
+  "from": "now-7y",
   "to": "now"
  },
  "templating": {
-  "list": []
+  "list": [
+   {
+    "name": "year",
+    "label": "Năm",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "timescaledb"
+    },
+    "refresh": 1,
+    "sort": 0,
+    "query": "select distinct year from report_weather_month order by 1 desc",
+    "definition": "các năm đã batch"
+   }
+  ]
  },
  "panels": [
+  {
+   "id": 50,
+   "type": "row",
+   "title": "Phân tích từng năm (chọn năm ở biến Năm)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 51,
+   "type": "barchart",
+   "title": "Năm $year: độ trễ trung bình theo tháng, theo tác nhân thời tiết (phút)",
+   "description": "Tác nhân theo từng giờ (Open-Meteo, Boston): Mưa ≥ 0,5 mm/giờ; Tuyết > 0 cm/giờ; Nóng ≥ 30°C; Lạnh ≤ −10°C; Gió mạnh ≥ 40 km/h; Bình thường = không có tác nhân nào. Một giờ có thể thuộc nhiều tác nhân. Chỉ hiện ô có từ 200 điểm đo. Năm 2020–2021 chịu ảnh hưởng COVID (ít chuyến, ít khách). Mối liên quan, không chứng minh nguyên nhân.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 24,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select 'T' || month as \"Tháng\", max(avg_delay_min) filter (where factor = 'Bình thường') as \"Bình thường\",\n       max(avg_delay_min) filter (where factor = 'Mưa') as \"Mưa\",\n       max(avg_delay_min) filter (where factor = 'Tuyết') as \"Tuyết\",\n       max(avg_delay_min) filter (where factor = 'Nóng') as \"Nóng\",\n       max(avg_delay_min) filter (where factor = 'Lạnh') as \"Lạnh\",\n       max(avg_delay_min) filter (where factor = 'Gió mạnh') as \"Gió mạnh\"\nfrom report_weather_month where year = $year and n >= 200 group by month order by month"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "decimals": 2,
+     "custom": {
+      "fillOpacity": 85
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Bình thường"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Mưa"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Tuyết"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e0e0e0"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Nóng"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Lạnh"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gió mạnh"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "yellow"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "xField": "Tháng",
+    "orientation": "vertical",
+    "showValue": "never",
+    "barWidth": 0.85,
+    "groupWidth": 0.8,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 52,
+   "type": "row",
+   "title": "Phân tích xu hướng (mọi năm đã batch, theo tháng)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 10,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 53,
+   "type": "timeseries",
+   "title": "Xu hướng độ trễ trung bình theo tác nhân thời tiết (phút)",
+   "description": "Tác nhân theo từng giờ (Open-Meteo, Boston): Mưa ≥ 0,5 mm/giờ; Tuyết > 0 cm/giờ; Nóng ≥ 30°C; Lạnh ≤ −10°C; Gió mạnh ≥ 40 km/h; Bình thường = không có tác nhân nào. Một giờ có thể thuộc nhiều tác nhân. Chỉ hiện ô có từ 200 điểm đo. Năm 2020–2021 chịu ảnh hưởng COVID (ít chuyến, ít khách). Mối liên quan, không chứng minh nguyên nhân.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 11,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select make_date(year, month, 1)::timestamp as time, factor as metric, avg_delay_min as value\nfrom report_weather_month where n >= 200 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 4,
+      "showPoints": "always",
+      "spanNulls": false
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Bình thường"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Mưa"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Tuyết"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e0e0e0"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Nóng"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Lạnh"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gió mạnh"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "yellow"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 54,
+   "type": "timeseries",
+   "title": "Xu hướng tỷ lệ trễ trên 5 phút theo tác nhân thời tiết",
+   "description": "Tác nhân theo từng giờ (Open-Meteo, Boston): Mưa ≥ 0,5 mm/giờ; Tuyết > 0 cm/giờ; Nóng ≥ 30°C; Lạnh ≤ −10°C; Gió mạnh ≥ 40 km/h; Bình thường = không có tác nhân nào. Một giờ có thể thuộc nhiều tác nhân. Chỉ hiện ô có từ 200 điểm đo. Năm 2020–2021 chịu ảnh hưởng COVID (ít chuyến, ít khách). Mối liên quan, không chứng minh nguyên nhân.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 11,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "time_series",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select make_date(year, month, 1)::timestamp as time, factor as metric, late_rate_pct as value\nfrom report_weather_month where n >= 200 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "lineWidth": 2,
+      "pointSize": 4,
+      "showPoints": "always",
+      "spanNulls": false
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Bình thường"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Mưa"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Tuyết"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e0e0e0"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Nóng"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Lạnh"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gió mạnh"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "yellow"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 55,
+   "type": "row",
+   "title": "Báo cáo khác (giữ tạm, chờ duyệt)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 21,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
   {
    "id": 1,
    "type": "barchart",
@@ -27,7 +489,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 0,
+    "y": 22,
     "w": 12,
     "h": 9
    },
@@ -76,7 +538,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 0,
+    "y": 22,
     "w": 12,
     "h": 9
    },
@@ -125,7 +587,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 9,
+    "y": 31,
     "w": 8,
     "h": 11
    },
@@ -161,7 +623,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 9,
+    "y": 31,
     "w": 8,
     "h": 11
    },
@@ -197,7 +659,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 9,
+    "y": 31,
     "w": 8,
     "h": 11
    },
@@ -233,7 +695,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 20,
+    "y": 42,
     "w": 8,
     "h": 9
    },
@@ -282,7 +744,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 20,
+    "y": 42,
     "w": 16,
     "h": 9
    },

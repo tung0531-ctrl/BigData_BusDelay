@@ -41,8 +41,8 @@ raw = spark.createDataFrame([
     # chuyến bị hủy: bỏ
     tu("T4", "20261210", [{"stop_sequence": 3, "stop_id": "c", "arrival": {"time": utc(2026, 12, 10, 15, 0, 0)}}],
        rel="CANCELED", ts=utc(2026, 12, 10, 14, 0, 0)),
-    # mùa hè: 08:00 EDT = 12:00 UTC; dự đoán 11:58 -> -120 (early)
-    tu("T5", "20260715", [{"stop_sequence": 4, "stop_id": "d", "arrival": {"time": utc(2026, 7, 15, 11, 58, 0)}}],
+    # mùa hè: 08:00 EDT = 12:00 UTC; dự đoán 11:53 -> -420 (early: sớm trên 5 phút)
+    tu("T5", "20260715", [{"stop_sequence": 4, "stop_id": "d", "arrival": {"time": utc(2026, 7, 15, 11, 53, 0)}}],
        ts=utc(2026, 7, 15, 11, 50, 0)),
     # trạm SKIPPED đứng trước: bỏ qua, lấy trạm 9 -> 10:00 EST = 15:00 UTC, dự đoán 15:11 -> +660 (severe)
     tu("T6", "20261210", [{"stop_sequence": 8, "stop_id": "e", "schedule_relationship": "SKIPPED"},
@@ -56,7 +56,7 @@ raw = spark.createDataFrame([
 got = {r.trip_id: r for r in L.trip_delays(raw, stop_times).collect()}
 assert set(got) == {"T1", "T2", "T3", "T5", "T6"}, sorted(got)
 expect = {"T1": (340, "late", "1876"), "T2": (60, "on_time", "a"), "T3": (300, "on_time", "b"),
-          "T5": (-120, "early", "d"), "T6": (660, "severe", "f")}
+          "T5": (-420, "early", "d"), "T6": (660, "severe", "f")}
 for t, (d, lvl, stop) in expect.items():
     assert (got[t].delay_sec, got[t].delay_level, got[t].stop_id) == (d, lvl, stop), (t, got[t])
 assert got["T1"].scheduled_ts == datetime(2026, 12, 11, 0, 39, 0), got["T1"].scheduled_ts  # session tz = UTC

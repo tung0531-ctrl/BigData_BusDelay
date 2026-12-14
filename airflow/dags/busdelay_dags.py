@@ -5,7 +5,7 @@
 | gtfs_daily           | hằng ngày   | nạp phiên bản lịch chạy GTFS mới (job Spark gtfs_load.py; đã có thì bỏ qua) |
 | weather_hourly       | hằng giờ    | thời tiết Boston 2 ngày gần nhất từ Open-Meteo -> MinIO weather/hourly/ |
 | tu_full_daily        | hằng ngày   | chép bản TripUpdates đầy đủ từ D:\\bus_data lên MinIO raw/trip_updates_full/ |
-| history_monthly      | hằng tháng  | thời tiết lịch sử + lịch sử bus MBTA 2025, 2026 (chỉ tải lại khi MBTA đổi file), rồi chạy phân tích |
+| history_monthly      | hằng tháng  | thời tiết lịch sử + lịch sử bus MBTA mọi năm từ 2020 (tự nhận năm mới; chỉ tải lại khi MBTA đổi file), rồi chạy phân tích |
 | analysis_weekly      | hằng tuần   | phân tích điểm nghẽn, dồn xe, thời tiết (history_analysis.py) -> bảng report_* |
 
 Không bật catchup: mỗi lần chạy tự bù phần bị lỡ (thời tiết lấy 2 ngày gần nhất, chép TripUpdates đồng bộ cả thư mục,
@@ -73,19 +73,19 @@ def tu_full_daily():
             volume_mounts=[k8s.V1VolumeMount(name="data", mount_path="/data", read_only=True)])
 
 
-@dag(schedule="@monthly", description="Thời tiết lịch sử + lịch sử bus MBTA 2025, 2026, rồi phân tích", **COMMON)
+@dag(schedule="@monthly", description="Thời tiết lịch sử + lịch sử bus MBTA từ 2020, rồi phân tích", **COMMON)
 def history_monthly():
     @task
     def weather_backfill():
         # archive-api trễ vài ngày; phần gần đây do weather_hourly lo
         end = (date.today() - timedelta(days=6)).isoformat()
         return save_weather_days(open_meteo("https://archive-api.open-meteo.com/v1/archive",
-                                            start_date="2025-01-01", end_date=end))
+                                            start_date="2020-01-01", end_date=end))
 
-    load_2025 = spark_task("history_2025", "history_load.py", ["2025"], executors=2)
-    load_2026 = spark_task("history_2026", "history_load.py", ["2026"], executors=2)
+    # mọi năm MBTA đã đăng (từ 2020) nạp lần lượt trong một job: năm chưa đổi thì bỏ qua, năm mới tự được nạp
+    load = spark_task("history_load", "history_load.py", ["all"], executors=2)
     analyze = TriggerDagRunOperator(task_id="run_analysis", trigger_dag_id="analysis_weekly")
-    weather_backfill() >> load_2025 >> load_2026 >> analyze   # nối tiếp để không chạy 2 job Spark cùng lúc (RAM)
+    weather_backfill() >> load >> analyze   # nối tiếp để không chạy 2 job Spark cùng lúc (RAM)
 
 
 @dag(schedule="@weekly", description="Phân tích điểm nghẽn, dồn xe, thời tiết -> bảng report_*", **COMMON)

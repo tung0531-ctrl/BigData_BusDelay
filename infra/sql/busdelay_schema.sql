@@ -104,6 +104,10 @@ CREATE TABLE IF NOT EXISTS stg_route_delay_1m (LIKE route_delay_1m);
 CREATE TABLE IF NOT EXISTS report_route_hour (
   route_id text, day_type text, hour integer, n bigint, avg_delay_sec double precision);
 
+-- Như trên, tách theo năm (Spark Batch ghi đè); view baseline_cell (dashboard.sql) dựa vào bảng này.
+CREATE TABLE IF NOT EXISTS report_route_hour_year (
+  year integer, route_id text, day_type text, hour integer, n bigint, avg_delay_sec double precision);
+
 -- Mỗi sự việc một dòng: mở khi điều kiện xảy ra, đóng (ended_at) khi đã hết liên tục 2 phút. Giữ lâu dài.
 CREATE TABLE IF NOT EXISTS alert (
   id          bigserial PRIMARY KEY,
@@ -128,7 +132,7 @@ CREATE TABLE IF NOT EXISTS alert_candidate (
 
 -- Đánh giá lại mọi cảnh báo. Spark Streaming gọi sau mỗi lô vị trí xe (~20 giây). Mốc thời gian t = vị trí mới nhất
 -- (không dùng giờ hệ thống), nên phát lại dữ liệu cũ vẫn ra đúng cảnh báo. Trả về số cảnh báo được mở/cập nhật.
---   route_abnormal: TB trễ hiện tại của tuyến (xe đang chạy) cao hơn mức thường lệ cùng tuyến/giờ >= 10 phút, >= 3 xe.
+--   route_abnormal: TB trễ hiện tại của tuyến (xe đang chạy) cao hơn mức thường lệ cùng tuyến/giờ >= 15 phút, >= 3 xe.
 --   vehicle_late:   xe trễ hơn TB các xe khác cùng tuyến >= 15 phút (không có xe khác: so mức thường lệ), liên tục 3 phút.
 --   stationary:     di chuyển < 50 m trong 10 phút, đang giữa hành trình.
 --   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua).
@@ -171,7 +175,7 @@ BEGIN
          format('Trễ TB %s phút, thường lệ %s phút (%s xe đang chạy)',
                 round((ra.s / ra.n / 60)::numeric, 1), round((base.baseline / 60)::numeric, 1), ra.n), INTERVAL '0'
   FROM ra JOIN base USING (route_id)
-  WHERE ra.n >= 3 AND ra.s / ra.n - base.baseline >= 600
+  WHERE ra.n >= 3 AND ra.s / ra.n - base.baseline >= 900
   UNION ALL
   SELECT 'vehicle_late', r.vehicle_id, r.route_id, r.vehicle_id, r.trip_id, r.delay_sec - x.ref,
          format('Trễ %s phút, TB các xe khác cùng tuyến %s phút', round(r.delay_sec / 60.0, 1), round((x.ref / 60)::numeric, 1)),

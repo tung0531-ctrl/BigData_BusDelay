@@ -4,41 +4,89 @@
  "tags": [
   "busdelay"
  ],
- "timezone": "browser",
+ "timezone": "America/New_York",
  "editable": true,
  "schemaVersion": 41,
  "refresh": "30s",
  "time": {
-  "from": "now-3h",
+  "from": "now-1h",
   "to": "now"
  },
  "templating": {
   "list": [
    {
-    "name": "route",
-    "label": "Tuyến",
     "type": "query",
     "datasource": {
      "type": "grafana-postgresql-datasource",
      "uid": "timescaledb"
     },
-    "refresh": 2,
-    "sort": 3,
-    "query": "select distinct route_id from route_delay_1m where bucket > now() - interval '7 days' order by 1",
-    "definition": "tuyến có dữ liệu trong 7 ngày",
+    "multi": true,
+    "includeAll": true,
+    "allValue": "'__all'",
     "current": {
-     "text": "1",
-     "value": "1"
-    }
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "sort": 0,
+    "name": "route",
+    "label": "Tuyến",
+    "refresh": 2,
+    "definition": "tuyến có dữ liệu; ❗ = bất thường",
+    "query": "with r as (select distinct route_id from route_delay_1m\n                where bucket > $__timeFrom()::timestamptz - interval '1 day' and bucket <= $__timeTo()::timestamptz),\n     ab as (select route_id from alert where kind = 'route_abnormal' and ended_at is null\n            and updated_at > now() - interval '5 minutes')\nselect route_id || case when route_id in (select route_id from ab) then '  ❗ Bất thường' else '' end as __text,\n       route_id as __value\nfrom r order by route_id in (select route_id from ab) desc, lpad(regexp_replace(route_id, '\\D', '', 'g'), 4, '0'), route_id"
+   },
+   {
+    "type": "query",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "timescaledb"
+    },
+    "multi": true,
+    "includeAll": true,
+    "allValue": "'__all'",
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "sort": 0,
+    "name": "vehicle",
+    "label": "Mã xe",
+    "refresh": 2,
+    "definition": "xe của các tuyến đang chọn",
+    "query": "select distinct vehicle_id from vehicle_position\nwhere ts > $__timeFrom()::timestamptz - interval '30 minutes' and ts <= $__timeTo()::timestamptz\n  and pick(array[$route]::text[], route_id)\norder by 1"
+   },
+   {
+    "name": "status",
+    "label": "Trạng thái",
+    "type": "custom",
+    "multi": true,
+    "includeAll": true,
+    "allValue": "'__all'",
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "query": "Sớm : early,Đúng giờ : on_time,Trễ nhẹ : late,Trễ nghiêm trọng : severe,Trễ bất thường : abnormal,Đứng yên : stationary,Mất kết nối : lost,Không rõ : unknown"
    }
   ]
  },
  "panels": [
   {
-   "id": 1,
+   "id": 100,
    "type": "stat",
-   "title": "Xe đang hoạt động",
-   "description": "Xe có vị trí mới trong 5 phút gần nhất.",
+   "title": "Chế độ xem",
+   "description": "Mốc kết thúc là \"now\" = xem trực tiếp: vị trí hiện tại, thống kê từ 0h hôm nay. Chọn 2 mốc thời gian (góc trên bên phải; giờ Boston) = xem lại: vệt đường đi của các xe đang lọc trong khoảng đó.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -59,411 +107,221 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select count(distinct vehicle_id) as \"Xe\" from vehicle_position where ts > now() - interval '5 minutes'"
+     "rawSql": "select case when live then 'Trực tiếp' else 'Xem lại ' || to_char(t0 at time zone 'America/New_York', 'DD/MM HH24:MI')\n       || ' – ' || to_char(t1 at time zone 'America/New_York', 'DD/MM HH24:MI') end as \"Chế độ\"\nfrom view_window($__timeFrom(), $__timeTo())"
     }
    ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/^Chế độ$/",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center",
+    "text": {
+     "valueSize": 22
+    }
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "id": 101,
+   "type": "stat",
+   "title": "Số xe theo trạng thái (theo bộ lọc)",
+   "description": "Trực tiếp: số xe đang ở mỗi trạng thái. Xem lại: số xe từng ở trạng thái đó trong khoảng đã chọn. Sớm: sớm hơn lịch trên 5 phút; Đúng giờ: ±5 phút; Trễ nhẹ: 5–10 phút; Trễ nghiêm trọng: trên 10 phút; Trễ bất thường: trễ hơn TB các xe khác cùng tuyến trên 15 phút (liên tục 3 phút); Đứng yên: di chuyển dưới 50 m trong 10 phút; Mất kết nối: không có vị trí mới quá 5 phút (ưu tiên hơn mọi trạng thái khác); Không rõ: chuyến chưa có dự đoán. Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 18,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select count(distinct vehicle_id) filter (where status = 'early') as \"Sớm\",\n       count(distinct vehicle_id) filter (where status = 'on_time') as \"Đúng giờ\",\n       count(distinct vehicle_id) filter (where status = 'late') as \"Trễ nhẹ\",\n       count(distinct vehicle_id) filter (where status = 'severe') as \"Trễ nghiêm trọng\",\n       count(distinct vehicle_id) filter (where abnormal) as \"Trễ bất thường\",\n       count(distinct vehicle_id) filter (where stationary) as \"Đứng yên\",\n       count(distinct vehicle_id) filter (where status = 'lost') as \"Mất kết nối\",\n       count(distinct vehicle_id) filter (where status = 'unknown') as \"Không rõ\"\nfrom map_points($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center",
+    "orientation": "vertical",
+    "text": {
+     "titleSize": 13,
+     "valueSize": 26
+    }
+   },
    "fieldConfig": {
     "defaults": {
-     "unit": "none",
      "color": {
       "mode": "fixed",
       "fixedColor": "text"
      }
     },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 2,
-   "type": "stat",
-   "title": "Xe đang trễ trên 5 phút (dự đoán)",
-   "description": "Xe đang chạy (có vị trí trong 5 phút) mà chuyến hiện tại trễ trên 5 phút tại trạm kế tiếp.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 6,
-    "y": 0,
-    "w": 6,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Sớm"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id)) select count(*) filter (where delay_sec > 300) as \"Xe\" from r"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "orange"
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 3,
-   "type": "stat",
-   "title": "Tỷ lệ xe trễ (dự đoán)",
-   "description": "Trên số xe đang chạy có độ trễ.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 0,
-    "w": 6,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Đúng giờ"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect 100.0 * count(*) filter (where delay_sec > 300) / nullif(count(*), 0) as \"Tỷ lệ\" from r"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percent",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "orange"
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 4,
-   "type": "stat",
-   "title": "Cảnh báo đang mở",
-   "description": "Tổng số cảnh báo đang mở, cả 4 loại. Chi tiết ở hàng bên dưới và bảng \"Cảnh báo đang mở\".",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 18,
-    "y": 0,
-    "w": 6,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Trễ nhẹ"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select count(*) as \"Cảnh báo\" from alert where ended_at is null and updated_at > now() - interval '5 minutes'"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "red"
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 20,
-   "type": "stat",
-   "title": "Tuyến trễ bất thường",
-   "description": "Tuyến có độ trễ trung bình hiện tại (các xe đang chạy, ít nhất 3 xe) cao hơn mức thường lệ của chính tuyến ở cùng loại ngày và giờ (từ dữ liệu lịch sử MBTA 2025–2026) từ 10 phút trở lên.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 4,
-    "w": 6,
-    "h": 3
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Trễ nghiêm trọng"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select count(*) as \"Tuyến trễ bất thường\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'route_abnormal'"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "red"
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 21,
-   "type": "stat",
-   "title": "Xe trễ nghiêm trọng",
-   "description": "Xe trễ hơn độ trễ trung bình của các xe khác cùng tuyến từ 15 phút trở lên, liên tục ít nhất 3 phút.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 6,
-    "y": 4,
-    "w": 6,
-    "h": 3
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Trễ bất thường"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "dark-red"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select count(*) as \"Xe trễ nghiêm trọng\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'vehicle_late'"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "purple"
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 22,
-   "type": "stat",
-   "title": "Xe đứng yên",
-   "description": "Xe di chuyển dưới 50 m trong 10 phút khi đang giữa hành trình (không tính bến đầu, bến cuối).",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 4,
-    "w": 6,
-    "h": 3
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Đứng yên"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "yellow"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select count(*) as \"Xe đứng yên\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'stationary'"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "yellow"
-     }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
-   }
-  },
-  {
-   "id": 23,
-   "type": "stat",
-   "title": "Mất tín hiệu",
-   "description": "Xe không gửi vị trí mới quá 5 phút khi đang giữa hành trình (không tính xe đã về bến cuối).",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 18,
-    "y": 4,
-    "w": 6,
-    "h": 3
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Mất kết nối"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#f2f2f2"
+        }
+       }
+      ]
      },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select count(*) as \"Mất tín hiệu\" from alert where ended_at is null and updated_at > now() - interval '5 minutes' and kind = 'signal_lost'"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "none",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "#f2f2f2"
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Không rõ"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#8e8e8e"
+        }
+       }
+      ]
      }
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
+    ]
    }
   },
   {
-   "id": 5,
+   "id": 102,
    "type": "geomap",
-   "title": "Bản đồ xe buýt — 🔵 sớm · 🟢 đúng giờ · 🟠 trễ 5–10 phút · 🔴 trễ trên 10 phút · ⚪ không rõ | ★ cảnh báo: 🟣 trễ nghiêm trọng · 🟡 đứng yên · ⚪ mất tín hiệu",
-   "description": "Vị trí mới nhất trong 5 phút. Xanh dương: sớm; xanh lá: đúng giờ; cam: trễ 5–10 phút; đỏ: trễ trên 10 phút; xám: không có độ trễ (chuyến tăng cường, chưa có dự đoán). Ngôi sao: xe đang có cảnh báo (tím: trễ nghiêm trọng, vàng: đứng yên, trắng: mất tín hiệu); xe mất tín hiệu hiện ở vị trí cuối cùng đã biết.",
+   "title": "Bản đồ xe buýt — 🔵 sớm · 🟢 đúng giờ · 🟠 trễ nhẹ · 🔴 trễ nghiêm trọng · ⚪ mất kết nối · 🔘 không rõ · ❗đỏ trễ bất thường · ❗vàng đứng yên",
+   "description": "Mốc kết thúc là \"now\" = xem trực tiếp: vị trí hiện tại, thống kê từ 0h hôm nay. Chọn 2 mốc thời gian (góc trên bên phải; giờ Boston) = xem lại: vệt đường đi của các xe đang lọc trong khoảng đó. Xem lại: mỗi xe tối đa ~60 điểm trong khoảng (lấy mẫu đều), tô màu theo trạng thái tại thời điểm đó; ❗ đặt ở vị trí lúc cảnh báo bắt đầu; điểm trắng là vị trí cuối trước khi mất kết nối. Dữ liệu chi tiết giữ 4 tuần.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 0,
-    "y": 7,
-    "w": 15,
-    "h": 17
+    "y": 4,
+    "w": 24,
+    "h": 20
    },
    "targets": [
     {
@@ -475,7 +333,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc)\nselect v.lat as latitude, v.lon as longitude, v.vehicle_id as \"Xe\", v.route_id as \"Tuyến\",\n       round(d.delay_sec / 60.0, 1) as \"Trễ (phút)\", d.stop_id as \"Trạm kế tiếp\", case when d.delay_sec is null then 4 when d.delay_sec < -60 then 0 when d.delay_sec <= 300 then 1\n       when d.delay_sec <= 600 then 2 else 3 end as \"Mức\"\nfrom v left join d using (trip_id)"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       stop_id as \"Trạm kế tiếp\", status_code(status) as \"Mã\"\nfrom map_points($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) order by ts"
     },
     {
      "refId": "B",
@@ -486,7 +344,18 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select distinct on (a.vehicle_id) p.lat as latitude, p.lon as longitude, a.vehicle_id as \"Xe\",\n       a.route_id as \"Tuyến\", case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Cảnh báo\", a.detail as \"Chi tiết\"\nfrom (select * from alert where ended_at is null and updated_at > now() - interval '5 minutes' and vehicle_id is not null) a\njoin vehicle_position p on p.vehicle_id = a.vehicle_id and p.ts > now() - interval '70 minutes'\norder by a.vehicle_id, p.ts desc"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\", alert as \"Cảnh báo\",\n       detail as \"Chi tiết\" from map_flags('vehicle_late', $__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\", alert as \"Cảnh báo\",\n       detail as \"Chi tiết\" from map_flags('stationary', $__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
     }
    ],
    "fieldConfig": {
@@ -495,7 +364,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "Mức"
+       "options": "Mã"
       },
       "properties": [
        {
@@ -522,101 +391,18 @@
           {
            "color": "#8e8e8e",
            "value": 4
-          }
-         ]
-        }
-       },
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "value",
-          "options": {
-           "0": {
-            "text": "Sớm",
-            "color": "blue",
-            "index": 0
-           },
-           "1": {
-            "text": "Đúng giờ",
-            "color": "green",
-            "index": 1
-           },
-           "2": {
-            "text": "Trễ 5–10 phút",
-            "color": "orange",
-            "index": 2
-           },
-           "3": {
-            "text": "Trễ trên 10 phút",
-            "color": "red",
-            "index": 3
-           },
-           "4": {
-            "text": "Không xác định",
-            "color": "#8e8e8e",
-            "index": 4
-           }
-          }
-         }
-        ]
-       },
-       {
-        "id": "color",
-        "value": {
-         "mode": "thresholds"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Cảnh báo"
-      },
-      "properties": [
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "value",
-          "options": {
-           "Tuyến trễ bất thường": {
-            "color": "red",
-            "index": 0
-           },
-           "Xe trễ nghiêm trọng": {
-            "color": "purple",
-            "index": 1
-           },
-           "Xe đứng yên": {
-            "color": "yellow",
-            "index": 2
-           },
-           "Mất tín hiệu": {
-            "color": "#f2f2f2",
-            "index": 3
-           }
-          }
-         }
-        ]
-       },
-       {
-        "id": "color",
-        "value": {
-         "mode": "thresholds"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
+          },
           {
-           "color": "red",
-           "value": null
+           "color": "#f2f2f2",
+           "value": 5
           }
          ]
+        }
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
         }
        }
       ]
@@ -665,7 +451,7 @@
         },
         "opacity": 0.9,
         "color": {
-         "field": "Mức",
+         "field": "Mã",
          "fixed": "green"
         }
        }
@@ -673,7 +459,7 @@
      },
      {
       "type": "markers",
-      "name": "Cảnh báo",
+      "name": "Trễ bất thường",
       "tooltip": true,
       "filterData": {
        "id": "byRefId",
@@ -688,16 +474,53 @@
        "showLegend": false,
        "style": {
         "size": {
-         "fixed": 13
+         "fixed": 12
         },
         "opacity": 1,
+        "color": {
+         "fixed": "red"
+        },
         "symbol": {
          "mode": "fixed",
-         "fixed": "img/icons/marker/star.svg"
+         "fixed": "img/icons/unicons/exclamation-circle.svg"
         },
+        "symbolAlign": {
+         "horizontal": "right",
+         "vertical": "top"
+        }
+       }
+      }
+     },
+     {
+      "type": "markers",
+      "name": "Đứng yên",
+      "tooltip": true,
+      "filterData": {
+       "id": "byRefId",
+       "options": "C"
+      },
+      "location": {
+       "mode": "coords",
+       "latitude": "latitude",
+       "longitude": "longitude"
+      },
+      "config": {
+       "showLegend": false,
+       "style": {
+        "size": {
+         "fixed": 12
+        },
+        "opacity": 1,
         "color": {
-         "field": "Cảnh báo",
-         "fixed": "red"
+         "fixed": "yellow"
+        },
+        "symbol": {
+         "mode": "fixed",
+         "fixed": "img/icons/unicons/exclamation-circle.svg"
+        },
+        "symbolAlign": {
+         "horizontal": "left",
+         "vertical": "top"
         }
        }
       }
@@ -706,19 +529,32 @@
    }
   },
   {
-   "id": 6,
+   "id": 103,
+   "type": "row",
+   "title": "Thống kê độ trễ — tất cả xe, tuyến (không theo bộ lọc)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 110,
    "type": "table",
-   "title": "10 tuyến trễ nhất (xe đang chạy)",
-   "description": "Trung bình độ trễ của các xe đang chạy trên từng tuyến, tính tại trạm kế tiếp.",
+   "title": "Theo xe",
+   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
-    "x": 15,
-    "y": 7,
-    "w": 9,
-    "h": 9
+    "x": 0,
+    "y": 26,
+    "w": 8,
+    "h": 10
    },
    "targets": [
     {
@@ -730,22 +566,30 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
+     "rawSql": "select vehicle_id as \"Xe\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", string_agg(distinct route_id, ', ') as \"Tuyến\"\nfrom delay_records($__timeFrom(), $__timeTo(), array['__all'], array['__all'], array['__all']) group by vehicle_id order by \"TB (phút)\" desc"
     }
    ],
+   "options": {
+    "showHeader": true
+   },
    "fieldConfig": {
-    "defaults": {},
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "Trễ TB (phút)"
+       "options": "TB (phút)"
       },
       "properties": [
        {
         "id": "custom.cellOptions",
         "value": {
-         "type": "color-background"
+         "type": "color-background",
+         "mode": "basic"
         }
        },
        {
@@ -754,8 +598,12 @@
          "mode": "absolute",
          "steps": [
           {
-           "color": "green",
+           "color": "blue",
            "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
           },
           {
            "color": "orange",
@@ -771,25 +619,22 @@
       ]
      }
     ]
-   },
-   "options": {
-    "showHeader": true
    }
   },
   {
-   "id": 7,
+   "id": 111,
    "type": "table",
-   "title": "Xe đang trễ nhiều nhất",
-   "description": "Chuyến hiện tại của mỗi xe (một xe một dòng). Giờ hiển thị theo giờ Boston.",
+   "title": "Theo tuyến",
+   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
-    "x": 15,
-    "y": 16,
-    "w": 9,
-    "h": 8
+    "x": 8,
+    "y": 26,
+    "w": 8,
+    "h": 10
    },
    "targets": [
     {
@@ -801,203 +646,54 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", stop_id as \"Trạm kế tiếp\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(predicted_ts at time zone 'America/New_York', 'HH24:MI') as \"Dự đoán\"\nfrom r where delay_sec > 300 order by delay_sec desc limit 50"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   }
-  },
-  {
-   "id": 12,
-   "type": "table",
-   "title": "Cảnh báo đang mở",
-   "description": "Mỗi sự việc một dòng; tự đóng khi điều kiện hết. Giờ theo giờ Boston. Đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 24,
-    "w": 14,
-    "h": 9
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from updated_at - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom alert where ended_at is null and updated_at > now() - interval '5 minutes'\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
+     "rawSql": "select route_id as \"Tuyến\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records($__timeFrom(), $__timeTo(), array['__all'], array['__all'], array['__all']) group by route_id order by \"TB (phút)\" desc"
     }
    ],
    "options": {
     "showHeader": true
    },
    "fieldConfig": {
-    "defaults": {},
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "Loại"
+       "options": "TB (phút)"
       },
       "properties": [
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "value",
-          "options": {
-           "Tuyến trễ bất thường": {
-            "color": "red",
-            "index": 0
-           },
-           "Xe trễ nghiêm trọng": {
-            "color": "purple",
-            "index": 1
-           },
-           "Xe đứng yên": {
-            "color": "yellow",
-            "index": 2
-           },
-           "Mất tín hiệu": {
-            "color": "#f2f2f2",
-            "index": 3
-           }
-          }
-         }
-        ]
-       },
        {
         "id": "custom.cellOptions",
         "value": {
-         "type": "color-background"
+         "type": "color-background",
+         "mode": "basic"
         }
        },
        {
-        "id": "custom.width",
-        "value": 170
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Chi tiết"
-      },
-      "properties": [
-       {
-        "id": "custom.width",
-        "value": 380
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 13,
-   "type": "timeseries",
-   "title": "Cảnh báo mới theo thời gian (15 phút)",
-   "description": "Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 14,
-    "y": 24,
-    "w": 10,
-    "h": 9
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "time_series",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select time_bucket('15 minutes', started_at) as time, case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as metric, count(*) as value\nfrom alert where $__timeFilter(started_at) group by 1, 2 order by 1"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "drawStyle": "bars",
-      "fillOpacity": 70,
-      "stacking": {
-       "mode": "normal"
-      },
-      "lineWidth": 0
-     },
-     "decimals": 0
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Tuyến trễ bất thường"
-      },
-      "properties": [
-       {
-        "id": "color",
+        "id": "thresholds",
         "value": {
-         "mode": "fixed",
-         "fixedColor": "red"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Xe trễ nghiêm trọng"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "purple"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Xe đứng yên"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "yellow"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Mất tín hiệu"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "#f2f2f2"
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
         }
        }
       ]
@@ -1006,132 +702,19 @@
    }
   },
   {
-   "id": 8,
-   "type": "timeseries",
-   "title": "Độ trễ trung bình toàn mạng theo thời gian",
-   "description": "",
+   "id": 112,
+   "type": "table",
+   "title": "Theo khung giờ (giờ Boston)",
+   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
-    "x": 0,
-    "y": 33,
-    "w": 12,
-    "h": 9
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "time_series",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as \"Trễ TB (phút)\",\n       100.0 * sum(late_trips) / sum(trips) as \"% chuyến trễ\"\nfrom route_delay_1m where $__timeFilter(bucket) group by bucket order by bucket"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "lineWidth": 1,
-      "fillOpacity": 10
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "% chuyến trễ"
-      },
-      "properties": [
-       {
-        "id": "unit",
-        "value": "percent"
-       },
-       {
-        "id": "custom.axisPlacement",
-        "value": "right"
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 9,
-   "type": "timeseries",
-   "title": "Độ trễ theo thời gian – tuyến $route",
-   "description": "",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 33,
-    "w": 12,
-    "h": 9
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "time_series",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select bucket as time, avg_delay_sec / 60 as \"Trễ TB (phút)\", max_delay_sec / 60.0 as \"Trễ lớn nhất (phút)\",\n       trips as \"Số chuyến\"\nfrom route_delay_1m where route_id = '$route' and $__timeFilter(bucket) order by bucket"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "lineWidth": 1
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Số chuyến"
-      },
-      "properties": [
-       {
-        "id": "custom.axisPlacement",
-        "value": "right"
-       },
-       {
-        "id": "custom.drawStyle",
-        "value": "bars"
-       },
-       {
-        "id": "custom.fillOpacity",
-        "value": 20
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 10,
-   "type": "stat",
-   "title": "Đến trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
-   "description": "Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 42,
-    "w": 6,
-    "h": 9
+    "x": 16,
+    "y": 26,
+    "w": 8,
+    "h": 10
    },
    "targets": [
     {
@@ -1143,47 +726,416 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select 100.0 * avg((delay_sec > 300)::int) as \"Tỷ lệ\" from stop_arrival where observed_at > now() - interval '1 hour'"
+     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records($__timeFrom(), $__timeTo(), array['__all'], array['__all'], array['__all']) group by local_hour order by local_hour"
     }
    ],
+   "options": {
+    "showHeader": true
+   },
    "fieldConfig": {
     "defaults": {
-     "unit": "percent",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "red"
+     "custom": {
+      "minWidth": 50
      }
     },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "colorMode": "value",
-    "graphMode": "none",
-    "textMode": "value",
-    "justifyMode": "center"
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
    }
   },
   {
-   "id": 11,
-   "type": "timeseries",
-   "title": "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)",
-   "description": "Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",
+   "id": 104,
+   "type": "row",
+   "title": "Thống kê độ trễ — theo bộ lọc đang chọn (tuyến, mã xe, trạng thái)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 36,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 120,
+   "type": "table",
+   "title": "Theo xe",
+   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 37,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select vehicle_id as \"Xe\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", string_agg(distinct route_id, ', ') as \"Tuyến\"\nfrom delay_records($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by vehicle_id order by \"TB (phút)\" desc"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 121,
+   "type": "table",
+   "title": "Theo tuyến",
+   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 37,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select route_id as \"Tuyến\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by route_id order by \"TB (phút)\" desc"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 122,
+   "type": "table",
+   "title": "Theo khung giờ (giờ Boston)",
+   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 37,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by local_hour order by local_hour"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 105,
+   "type": "row",
+   "title": "So sánh với năm ngoái và trung bình các năm đã batch (phút)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 47,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 130,
+   "type": "table",
+   "title": "Tổng",
+   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 48,
+    "w": 6,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select 'Tất cả' as \"Nhóm\", records as \"Bản ghi\", now_min as \"TB hiện tại\", last_year_min as \"TB năm ngoái\",\n       all_years_min as \"TB các năm\", round(now_min - all_years_min, 2) as \"Lệch so với các năm\"\nfrom compare_delay('total', $__timeFrom(), $__timeTo(), array['__all'], array['__all'], array['__all'])\nunion all\nselect 'Đang lọc', records, now_min, last_year_min, all_years_min, round(now_min - all_years_min, 2)\nfrom compare_delay('total', $__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Lệch so với các năm"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 2
+          },
+          {
+           "color": "red",
+           "value": 5
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 131,
+   "type": "table",
+   "title": "Theo tuyến",
+   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 6,
-    "y": 42,
-    "w": 18,
-    "h": 9
+    "y": 48,
+    "w": 9,
+    "h": 10
    },
    "targets": [
     {
@@ -1192,32 +1144,661 @@
       "type": "grafana-postgresql-datasource",
       "uid": "timescaledb"
      },
-     "format": "time_series",
+     "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as \"Dự đoán tại trạm kế tiếp (phút)\"\nfrom delay_event where $__timeFilter(ts) group by 1 order by 1"
+     "rawSql": "select a.key as \"Tuyến\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", round(a.now_min - a.all_years_min, 2) as \"Lệch so với các năm\"\nfrom compare_delay('route', $__timeFrom(), $__timeTo(), array['__all'], array['__all'], array['__all']) a left join compare_delay('route', $__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) f using (key)\norder by a.sort_key"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
     },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Lệch so với các năm"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 2
+          },
+          {
+           "color": "red",
+           "value": 5
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 132,
+   "type": "table",
+   "title": "Theo khung giờ (giờ Boston)",
+   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 15,
+    "y": 48,
+    "w": 9,
+    "h": 10
+   },
+   "targets": [
     {
-     "refId": "B",
+     "refId": "A",
      "datasource": {
       "type": "grafana-postgresql-datasource",
       "uid": "timescaledb"
      },
-     "format": "time_series",
+     "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select time_bucket('5 minutes', arrival_ts) as time, avg(delay_sec) / 60.0 as \"Thực tế khi đến trạm (phút)\"\nfrom stop_arrival where $__timeFilter(arrival_ts) group by 1 order by 1"
+     "rawSql": "select a.key as \"Khung giờ\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", round(a.now_min - a.all_years_min, 2) as \"Lệch so với các năm\"\nfrom compare_delay('hour', $__timeFrom(), $__timeTo(), array['__all'], array['__all'], array['__all']) a left join compare_delay('hour', $__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) f using (key)\norder by a.sort_key"
     }
    ],
+   "options": {
+    "showHeader": true
+   },
    "fieldConfig": {
     "defaults": {
-     "unit": "none",
      "custom": {
-      "lineWidth": 1
+      "minWidth": 50
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Lệch so với các năm"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 2
+          },
+          {
+           "color": "red",
+           "value": 5
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
    }
+  },
+  {
+   "id": 106,
+   "type": "row",
+   "title": "Các bảng phân tích cũ (giữ tạm, chờ duyệt)",
+   "collapsed": true,
+   "gridPos": {
+    "x": 0,
+    "y": 58,
+    "w": 24,
+    "h": 1
+   },
+   "panels": [
+    {
+     "id": 6,
+     "type": "table",
+     "title": "10 tuyến trễ nhất (xe đang chạy)",
+     "description": "Trung bình độ trễ của các xe đang chạy trên từng tuyến, tính tại trạm kế tiếp.",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 15,
+      "y": 59,
+      "w": 9,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "table",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {},
+      "overrides": [
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Trễ TB (phút)"
+        },
+        "properties": [
+         {
+          "id": "custom.cellOptions",
+          "value": {
+           "type": "color-background"
+          }
+         },
+         {
+          "id": "thresholds",
+          "value": {
+           "mode": "absolute",
+           "steps": [
+            {
+             "color": "green",
+             "value": null
+            },
+            {
+             "color": "orange",
+             "value": 5
+            },
+            {
+             "color": "red",
+             "value": 10
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "options": {
+      "showHeader": true
+     }
+    },
+    {
+     "id": 7,
+     "type": "table",
+     "title": "Xe đang trễ nhiều nhất",
+     "description": "Chuyến hiện tại của mỗi xe (một xe một dòng). Giờ hiển thị theo giờ Boston.",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 15,
+      "y": 68,
+      "w": 9,
+      "h": 8
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "table",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", stop_id as \"Trạm kế tiếp\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(predicted_ts at time zone 'America/New_York', 'HH24:MI') as \"Dự đoán\"\nfrom r where delay_sec > 300 order by delay_sec desc limit 50"
+      }
+     ],
+     "options": {
+      "showHeader": true
+     }
+    },
+    {
+     "id": 12,
+     "type": "table",
+     "title": "Cảnh báo đang mở",
+     "description": "Mỗi sự việc một dòng; tự đóng khi điều kiện hết. Giờ theo giờ Boston. Đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 0,
+      "y": 76,
+      "w": 14,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "table",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from updated_at - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom alert where ended_at is null and updated_at > now() - interval '5 minutes'\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
+      }
+     ],
+     "options": {
+      "showHeader": true
+     },
+     "fieldConfig": {
+      "defaults": {},
+      "overrides": [
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Loại"
+        },
+        "properties": [
+         {
+          "id": "mappings",
+          "value": [
+           {
+            "type": "value",
+            "options": {
+             "Tuyến trễ bất thường": {
+              "color": "red",
+              "index": 0
+             },
+             "Xe trễ nghiêm trọng": {
+              "color": "purple",
+              "index": 1
+             },
+             "Xe đứng yên": {
+              "color": "yellow",
+              "index": 2
+             },
+             "Mất tín hiệu": {
+              "color": "#f2f2f2",
+              "index": 3
+             }
+            }
+           }
+          ]
+         },
+         {
+          "id": "custom.cellOptions",
+          "value": {
+           "type": "color-background"
+          }
+         },
+         {
+          "id": "custom.width",
+          "value": 170
+         }
+        ]
+       },
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Chi tiết"
+        },
+        "properties": [
+         {
+          "id": "custom.width",
+          "value": 380
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": 13,
+     "type": "timeseries",
+     "title": "Cảnh báo mới theo thời gian (15 phút)",
+     "description": "Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại.",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 14,
+      "y": 76,
+      "w": 10,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "time_series",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select time_bucket('15 minutes', started_at) as time, case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as metric, count(*) as value\nfrom alert where $__timeFilter(started_at) group by 1, 2 order by 1"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {
+       "custom": {
+        "drawStyle": "bars",
+        "fillOpacity": 70,
+        "stacking": {
+         "mode": "normal"
+        },
+        "lineWidth": 0
+       },
+       "decimals": 0
+      },
+      "overrides": [
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Tuyến trễ bất thường"
+        },
+        "properties": [
+         {
+          "id": "color",
+          "value": {
+           "mode": "fixed",
+           "fixedColor": "red"
+          }
+         }
+        ]
+       },
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Xe trễ nghiêm trọng"
+        },
+        "properties": [
+         {
+          "id": "color",
+          "value": {
+           "mode": "fixed",
+           "fixedColor": "purple"
+          }
+         }
+        ]
+       },
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Xe đứng yên"
+        },
+        "properties": [
+         {
+          "id": "color",
+          "value": {
+           "mode": "fixed",
+           "fixedColor": "yellow"
+          }
+         }
+        ]
+       },
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Mất tín hiệu"
+        },
+        "properties": [
+         {
+          "id": "color",
+          "value": {
+           "mode": "fixed",
+           "fixedColor": "#f2f2f2"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": 8,
+     "type": "timeseries",
+     "title": "Độ trễ trung bình toàn mạng theo thời gian",
+     "description": "",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 0,
+      "y": 85,
+      "w": 12,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "time_series",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as \"Trễ TB (phút)\",\n       100.0 * sum(late_trips) / sum(trips) as \"% chuyến trễ\"\nfrom route_delay_1m where $__timeFilter(bucket) group by bucket order by bucket"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {
+       "custom": {
+        "lineWidth": 1,
+        "fillOpacity": 10
+       }
+      },
+      "overrides": [
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "% chuyến trễ"
+        },
+        "properties": [
+         {
+          "id": "unit",
+          "value": "percent"
+         },
+         {
+          "id": "custom.axisPlacement",
+          "value": "right"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": 9,
+     "type": "timeseries",
+     "title": "Độ trễ theo thời gian – các tuyến đang chọn",
+     "description": "",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 12,
+      "y": 85,
+      "w": 12,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "time_series",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as \"Trễ TB (phút)\",\n       max(max_delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", sum(trips) as \"Số chuyến\"\nfrom route_delay_1m where pick(array[$route]::text[], route_id) and $__timeFilter(bucket) group by bucket order by bucket"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {
+       "custom": {
+        "lineWidth": 1
+       }
+      },
+      "overrides": [
+       {
+        "matcher": {
+         "id": "byName",
+         "options": "Số chuyến"
+        },
+        "properties": [
+         {
+          "id": "custom.axisPlacement",
+          "value": "right"
+         },
+         {
+          "id": "custom.drawStyle",
+          "value": "bars"
+         },
+         {
+          "id": "custom.fillOpacity",
+          "value": 20
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": 10,
+     "type": "stat",
+     "title": "Đến trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
+     "description": "Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 0,
+      "y": 94,
+      "w": 6,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "table",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select 100.0 * avg((delay_sec > 300)::int) as \"Tỷ lệ\" from stop_arrival where observed_at > now() - interval '1 hour'"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {
+       "unit": "percent",
+       "color": {
+        "mode": "fixed",
+        "fixedColor": "red"
+       }
+      },
+      "overrides": []
+     },
+     "options": {
+      "reduceOptions": {
+       "calcs": [
+        "lastNotNull"
+       ],
+       "fields": "",
+       "values": false
+      },
+      "colorMode": "value",
+      "graphMode": "none",
+      "textMode": "value",
+      "justifyMode": "center"
+     }
+    },
+    {
+     "id": 11,
+     "type": "timeseries",
+     "title": "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)",
+     "description": "Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "gridPos": {
+      "x": 6,
+      "y": 94,
+      "w": 18,
+      "h": 9
+     },
+     "targets": [
+      {
+       "refId": "A",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "time_series",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as \"Dự đoán tại trạm kế tiếp (phút)\"\nfrom delay_event where $__timeFilter(ts) group by 1 order by 1"
+      },
+      {
+       "refId": "B",
+       "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+       },
+       "format": "time_series",
+       "rawQuery": true,
+       "editorMode": "code",
+       "rawSql": "select time_bucket('5 minutes', arrival_ts) as time, avg(delay_sec) / 60.0 as \"Thực tế khi đến trạm (phút)\"\nfrom stop_arrival where $__timeFilter(arrival_ts) group by 1 order by 1"
+      }
+     ],
+     "fieldConfig": {
+      "defaults": {
+       "unit": "none",
+       "custom": {
+        "lineWidth": 1
+       }
+      },
+      "overrides": []
+     }
+    }
+   ]
   }
  ],
  "annotations": {

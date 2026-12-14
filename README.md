@@ -17,9 +17,9 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 | Kafka Connect: Kafka → MinIO Parquet (`infra/k8s/`) | Xong, đang chạy |
 | Lịch chạy GTFS → MinIO, bảng TimescaleDB (`spark/`, `infra/sql/`) | Xong |
 | Spark Streaming tính độ trễ → TimescaleDB (`spark/`) | Xong, đang chạy |
-| Grafana: dashboard thời gian thực, phát lại hành trình (`infra/grafana/`) | Xong |
-| Airflow (5 DAG), Spark Batch phân tích lịch sử (`airflow/`, `spark/`) | Xong |
-| Cảnh báo: tuyến trễ bất thường, xe trễ nghiêm trọng, xe đứng yên, mất tín hiệu (`infra/sql/`, dashboard thời gian thực) | Xong, đang chạy |
+| Grafana: dashboard thời gian thực (bộ lọc tuyến/xe/trạng thái, xem lại theo khoảng thời gian, thống kê, so sánh với các năm) và báo cáo lịch sử (từng năm, xu hướng theo thời tiết) (`infra/grafana/`, `infra/sql/dashboard.sql`) | Xong |
+| Airflow (5 DAG), Spark Batch phân tích lịch sử MBTA 2020–2026, tự nhận năm mới (`airflow/`, `spark/`) | Xong |
+| Cảnh báo: tuyến bất thường (❗ trong bộ lọc), xe trễ bất thường, đứng yên, mất kết nối (`infra/sql/`, dashboard thời gian thực) | Xong, đang chạy |
 
 ## Tài liệu
 

@@ -7,7 +7,9 @@ Quy ước (ghi chú triển khai mục 9 và 10):
 - Dồn xe: điểm đo theo giãn cách (standard_type = Headway): giãn cách thực tế < 25% giãn cách theo lịch.
 - Thời tiết theo giờ: tuyết nếu snowfall > 0; mưa nếu precipitation >= 0,5 mm; còn lại khô ráo.
   Đây là mối liên quan, không chứng minh nguyên nhân.
-Các ngưỡng 25% và 0,5 mm do nhóm tự đặt, đổi ở đầu file.
+- Tác nhân thời tiết (quyết định 14/12, mỗi giờ có thể thuộc nhiều tác nhân): mưa >= 0,5 mm/giờ, tuyết > 0 cm/giờ,
+  nóng >= 30°C, lạnh <= -10°C, gió mạnh >= 40 km/h; không thuộc tác nhân nào = bình thường.
+Các ngưỡng do nhóm tự đặt, đổi ở đầu file.
 """
 import os
 
@@ -18,6 +20,7 @@ from delay_logic import latest_gtfs
 LATE_SEC = 300
 BUNCH_RATIO = 0.25
 RAIN_MM = 0.5
+HOT_C, COLD_C, WIND_KMH = 30, -10, 40
 JDBC = "jdbc:postgresql://timescaledb.busdelay.svc:5432/busdelay"
 PROPS = {"user": "busdelay", "password": os.environ["PGPASSWORD"], "driver": "org.postgresql.Driver"}
 
@@ -45,7 +48,7 @@ names = (spark.read.parquet(f"{latest_gtfs(spark)}/routes").where("route_type = 
 h = (h.withColumn("short", F.regexp_replace("route_id", r"^0+(?=\d)", ""))
      .join(F.broadcast(names), "short", "left")
      .withColumn("route_id", F.coalesce("gtfs_route_id", "short")).drop("short", "gtfs_route_id"))
-h = h.withColumn("hour", (F.col("sched_sec") / 3600).cast("int") % 24) \
+h = h.withColumn("year", F.year("service_date")).withColumn("hour", (F.col("sched_sec") / 3600).cast("int") % 24) \
      .withColumn("day_type", F.when(F.dayofweek("service_date").isin(1, 7), "cuối tuần").otherwise("ngày thường"))
 sched = h.where((F.col("standard_type") == "Schedule") & F.col("delay_sec").isNotNull()).cache()
 headway = h.where((F.col("standard_type") == "Headway") & (F.col("scheduled_headway") > 0)
@@ -63,6 +66,9 @@ save(sched.groupBy(F.date_trunc("month", "service_date").cast("date").alias("mon
 # Mức trễ thường lệ theo tuyến, loại ngày, giờ: mốc so sánh cho cảnh báo "tuyến trễ bất thường" (refresh_alerts)
 save(sched.groupBy("route_id", "day_type", "hour").agg(F.count("*").alias("n"), F.avg("delay_sec").alias("avg_delay_sec"))
      .where("n >= 50"), "report_route_hour")
+# Như trên nhưng tách theo năm, không lọc n: bảng so sánh của dashboard (năm ngoái, mọi năm) tự cộng có trọng số n
+save(sched.groupBy("year", "route_id", "day_type", "hour")
+     .agg(F.count("*").alias("n"), F.avg("delay_sec").alias("avg_delay_sec")), "report_route_hour_year")
 
 # 2. Dồn xe
 save(headway.groupBy("route_id").agg(
@@ -75,10 +81,20 @@ save(headway.groupBy("route_id").agg(
 # 3. Thời tiết (giờ Boston), ghép theo ngày + giờ theo lịch
 w = spark.read.json("s3a://weather/hourly/").select(
     F.to_date(F.substring("time", 1, 10)).alias("service_date"), F.substring("time", 12, 2).cast("int").alias("hour"),
-    "precipitation", "snowfall", "temperature_2m")
+    "precipitation", "snowfall", "temperature_2m", "wind_speed_10m")
 w = w.withColumn("weather", F.when(F.col("snowfall") > 0, "tuyết").when(F.col("precipitation") >= RAIN_MM, "mưa")
                  .otherwise("khô ráo"))
 sw = sched.join(w, ["service_date", "hour"])
 save(sw.groupBy("weather").agg(*late_stats(sw), F.countDistinct("service_date", "hour").alias("hours")), "report_weather")
 save(sw.groupBy("weather", "day_type", "hour").agg(*late_stats(sw)).where("n >= 200"), "report_weather_hour")
+
+# 4. Theo năm/tháng và tác nhân thời tiết: nhóm biểu đồ "Phân tích từng năm" và "Phân tích xu hướng"
+factors = F.array_compact(F.array(
+    F.when(F.col("precipitation") >= RAIN_MM, F.lit("Mưa")), F.when(F.col("snowfall") > 0, F.lit("Tuyết")),
+    F.when(F.col("temperature_2m") >= HOT_C, F.lit("Nóng")), F.when(F.col("temperature_2m") <= COLD_C, F.lit("Lạnh")),
+    F.when(F.col("wind_speed_10m") >= WIND_KMH, F.lit("Gió mạnh"))))
+wf = sw.withColumn("factor", F.explode(F.when(F.size(factors) > 0, factors).otherwise(F.array(F.lit("Bình thường")))))
+save(wf.groupBy("year", F.month("service_date").alias("month"), "factor")
+     .agg(*late_stats(wf), F.round(F.avg("delay_sec") / 60, 2).alias("avg_delay_min"),
+          F.countDistinct("service_date", "hour").alias("hours")), "report_weather_month")
 spark.stop()

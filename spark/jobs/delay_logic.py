@@ -6,7 +6,7 @@ Quy tắc (ghi chú triển khai, mục 9):
   Chỉ có giờ đi (trạm đầu tuyến) thì so với giờ đi theo lịch.
 - Ghép lịch theo trip_id + stop_sequence; ngày giờ đầy đủ = nửa đêm ngày khai thác (start_date, giờ Boston) + số giây.
 - Chuyến CANCELED / ADDED không có độ trễ.
-- Mức: early < -60 giây; on_time -60..300; late 300..600; severe > 600.
+- Mức (quyết định 14/12): early < -300 giây (sớm trên 5 phút); on_time -300..300; late 300..600; severe > 600.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -21,7 +21,7 @@ TU_DDL = ("trip_update struct<timestamp:long, trip:struct<trip_id:string, route_
           " start_date:string, schedule_relationship:string>, vehicle:struct<id:string>,"
           " stop_time_update:array<struct<stop_sequence:int, stop_id:string, schedule_relationship:string,"
           " arrival:struct<time:long>, departure:struct<time:long>>>>")
-EARLY, LATE, SEVERE = -60, 300, 600
+EARLY, LATE, SEVERE = -300, 300, 600
 TZ = "America/New_York"
 
 

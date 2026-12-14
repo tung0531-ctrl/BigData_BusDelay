@@ -153,12 +153,15 @@ sh infra/grafana/deploy.sh              # nạp nguồn dữ liệu + dashboard,
 
 - Nguồn dữ liệu TimescaleDB dùng tài khoản `grafana` chỉ đọc (đã thử: đọc được, ghi bị từ chối).
 - Dashboard là file trong [grafana/dashboards/](grafana/dashboards/), sinh từ [grafana/build_dashboards.py](grafana/build_dashboards.py). Sửa trên giao diện sẽ mất khi Grafana khởi động lại: muốn giữ thì sửa script.
-- **Thời gian thực**: số xe đang chạy, số và tỷ lệ xe trễ trên 5 phút, xe mất tín hiệu, bản đồ xe tô màu theo mức trễ, 10 tuyến trễ nhất, bảng xe trễ nhiều nhất, biểu đồ độ trễ toàn mạng và theo tuyến (biến `Tuyến`). Tự làm mới 30 giây.
-  - Các số liệu "đang chạy" chỉ tính **chuyến hiện tại của mỗi xe** (theo vị trí mới nhất), vì TripUpdates có cả chuyến sắp chạy đã gán xe.
-  - Hai biểu đồ theo thời gian lấy từ `route_delay_1m` (Spark), chậm vài phút do watermark; từ 14/12 Spark cũng chỉ tính chuyến đang chạy.
-  - Hàng cuối: tỷ lệ đến trạm trễ trên 5 phút (**thực tế**, từ `stop_arrival`) và biểu đồ so độ trễ dự đoán với thực tế. Các ô "xe trễ" phía trên là **dự đoán** tại trạm kế tiếp.
-  - **Cảnh báo** (từ 14/12): ô tổng số cảnh báo, hàng số đếm 4 loại, ngôi sao trên bản đồ cho xe có cảnh báo (xe mất tín hiệu ở vị trí cuối đã biết), bảng "Cảnh báo đang mở", biểu đồ số cảnh báo mới theo 15 phút. Chi tiết ở mục "Cảnh báo" bên dưới.
-- **Phát lại hành trình**: chọn tuyến và khoảng thời gian; vệt đường đi (màu nhạt → đậm theo thời gian), bảng chuyến trễ, độ trễ theo phút (kéo chọn để thu hẹp).
+- **Thời gian thực** (làm lại 14/12 theo "Mô tả chức năng"; tự làm mới 30 giây; mốc thời gian theo giờ Boston):
+  - **Bộ lọc** (đầu trang): `Tuyến`, `Mã xe` (danh sách theo tuyến đang chọn), `Trạng thái` — chọn một, nhiều hoặc All. Tuyến có ❗ **Bất thường** khi TB trễ hiện tại cao hơn TB các năm (cùng giờ, cùng loại ngày) trên 15 phút; tuyến bất thường xếp lên đầu danh sách.
+  - **Chế độ**: mốc kết thúc là `now` = **trực tiếp** (vị trí hiện tại; thống kê từ 0h hôm nay). Chọn 2 mốc thời gian = **xem lại**: vệt đường đi của các xe đang lọc trong khoảng đó (mỗi xe tối đa ~60 điểm, tô màu theo trạng thái tại từng lúc; Grafana không có nút phát/tua, xem bằng cách thu hẹp/dời khoảng thời gian). Ô "Chế độ xem" cho biết đang ở chế độ nào. Thay cho dashboard "phát lại hành trình" cũ (đã bỏ).
+  - **Trạng thái**: Sớm (sớm hơn lịch trên 5 phút), Đúng giờ (±5 phút), Trễ nhẹ (5–10), Trễ nghiêm trọng (trên 10), Không rõ (chưa có dự đoán) — tô màu điểm; Trễ bất thường (❗ đỏ: trễ hơn TB các xe khác cùng tuyến trên 15 phút, liên tục 3 phút) và Đứng yên (❗ vàng) — biểu tượng đặt cạnh điểm; Mất kết nối (điểm trắng ở vị trí cuối) được ưu tiên hơn mọi trạng thái khác.
+  - **Bảng thống kê** min/max/TB độ trễ theo xe, theo tuyến, theo khung giờ: một hàng cho **tất cả** đối tượng (không theo bộ lọc), một hàng cho **đối tượng đang lọc**.
+  - **So sánh** TB hiện tại với TB **năm ngoái** và TB **các năm đã batch** (tổng, theo tuyến, theo khung giờ): mức lịch sử lấy cùng tuyến/loại ngày/giờ với từng bản ghi hiện tại. Không so theo xe vì dữ liệu lịch sử không có mã xe. Hiện tại là độ trễ dự đoán, lịch sử là độ trễ thực tế tại các mốc.
+  - Hàng thu gọn cuối trang: các bảng/biểu đồ cũ (10 tuyến trễ nhất, xe trễ nhất, cảnh báo, độ trễ theo thời gian, dự đoán so với thực tế) giữ tạm, chờ duyệt bỏ.
+  - SQL dùng chung ở [sql/dashboard.sql](sql/dashboard.sql): `view_window`, `map_points`, `map_flags`, `delay_records`, `compare_delay`, view `baseline_cell`. Đo (14/12): xem lại 1 giờ mọi xe ~20 nghìn điểm, 0,3–1,5 giây; 4 giờ 1,3 giây.
+- **Báo cáo định kỳ** (dữ liệu lịch sử MBTA 2020–2026): nhóm **Phân tích từng năm** (biến `Năm`: độ trễ TB theo tháng, mỗi tác nhân thời tiết một cột) và **Phân tích xu hướng** (độ trễ TB và tỷ lệ trễ trên 5 phút theo tháng qua các năm, mỗi tác nhân một đường), từ bảng `report_weather_month`. Tác nhân theo giờ: Mưa ≥ 0,5 mm, Tuyết > 0, Nóng ≥ 30°C, Lạnh ≤ −10°C, Gió mạnh ≥ 40 km/h, còn lại Bình thường (một giờ có thể thuộc nhiều tác nhân). Các báo cáo cũ giữ tạm phía dưới.
 - Có ổ dữ liệu riêng và tắt tự cài plugin: không có hai điều này, Grafana 13 khởi động rất nặng (từng ăn hơn 3 nhân CPU và hết 512 MiB RAM).
 
 Đã thử (13/12/2026): mở bằng trình duyệt, cả 12 panel có dữ liệu; RAM ~250–310 MiB lúc rảnh.
@@ -169,12 +172,12 @@ Hàm SQL `refresh_alerts()` (trong [sql/busdelay_schema.sql](sql/busdelay_schema
 
 | Loại | Điều kiện |
 |---|---|
-| Tuyến trễ bất thường | Độ trễ TB hiện tại của tuyến (xe đang chạy, ≥ 3 xe) cao hơn **mức thường lệ** ≥ 10 phút |
-| Xe trễ nghiêm trọng | Xe trễ hơn TB các xe khác cùng tuyến ≥ 15 phút, liên tục ≥ 3 phút (tuyến chỉ có 1 xe: so với mức thường lệ) |
+| Tuyến trễ bất thường | Độ trễ TB hiện tại của tuyến (xe đang chạy, ≥ 3 xe) cao hơn **mức thường lệ** ≥ 15 phút (14/12: trước là 10) — hiện bằng ❗ trong bộ lọc Tuyến |
+| Xe trễ bất thường (trạng thái "Trễ bất thường") | Xe trễ hơn TB các xe khác cùng tuyến ≥ 15 phút, liên tục ≥ 3 phút (tuyến chỉ có 1 xe: so với mức thường lệ) |
 | Xe đứng yên | Di chuyển < 50 m trong 10 phút, đang giữa hành trình |
 | Mất tín hiệu | Không có vị trí mới > 5 phút, đang giữa hành trình; quá 60 phút coi như xe đã ngừng chạy |
 
-- **Mức thường lệ** = độ trễ TB của tuyến cùng loại ngày (ngày thường/cuối tuần) và giờ, từ dữ liệu lịch sử MBTA (bảng `report_route_hour`, Spark Batch `history_analysis.py` ghi). Tuyến tần suất cao MBTA đo theo giãn cách nên có giờ không đủ điểm đo theo lịch: khi đó dùng TB cả ngày của tuyến, rồi TB mọi tuyến cùng giờ.
+- **Mức thường lệ** = độ trễ TB của tuyến cùng loại ngày (ngày thường/cuối tuần) và giờ, từ dữ liệu lịch sử MBTA mọi năm đã batch (bảng `report_route_hour`, Spark Batch `history_analysis.py` ghi). Tuyến tần suất cao MBTA đo theo giãn cách nên có giờ không đủ điểm đo theo lịch: khi đó dùng TB cả ngày của tuyến, rồi TB mọi tuyến cùng giờ.
 - Mã tuyến lịch sử ("01", "SL1") được đổi sang `route_id` GTFS ("1", "741") để ghép với dữ liệu thời gian thực: khớp 110/114 tuyến đang chạy.
 - **Giữa hành trình** = không ở bến đầu và chưa tới bến cuối (bảng `trip_last_stop`, Spark Streaming ghi lúc khởi động). Không loại bến cuối thì xe hết chuyến (ngừng gửi vị trí) bị báo mất tín hiệu: 65 cảnh báo → 2.
 - Vòng đời: mỗi sự việc một dòng trong `alert`; mở khi điều kiện đúng (xe trễ nghiêm trọng cần giữ 3 phút, theo dõi ở `alert_candidate`), đóng khi điều kiện đã hết liên tục 2 phút (`ended_at` = lần cuối còn đúng). Không có khoảng chờ này thì cảnh báo tuyến nhấp nháy quanh ngưỡng (tuyến 108: mở/đóng 4 lần trong 3 phút).
@@ -199,12 +202,14 @@ sh infra/airflow/install.sh             # cài/cập nhật (cần helm trong WS
 | `gtfs_daily` | hằng ngày | nạp phiên bản GTFS mới (`gtfs_load.py`; đã có thì bỏ qua) |
 | `weather_hourly` | hằng giờ | thời tiết Boston 2 ngày gần nhất từ Open-Meteo → MinIO `weather/hourly/date=…/` (không lưu giờ chưa tới) |
 | `tu_full_daily` | hằng ngày | `mc mirror` bản TripUpdates đầy đủ từ `D:\bus_data` → MinIO `raw/trip_updates_full/` |
-| `history_monthly` | hằng tháng | thời tiết lịch sử từ 2025, lịch sử bus MBTA 2025 và 2026 (`history_load.py`, chỉ tải lại khi MBTA đổi file), rồi gọi `analysis_weekly` |
+| `history_monthly` | hằng tháng | thời tiết lịch sử từ 2020; lịch sử bus MBTA **mọi năm từ 2020** (`history_load.py all`: tự tìm các năm trên ArcGIS, năm mới tự được nạp, năm chưa đổi thì bỏ qua), rồi gọi `analysis_weekly` |
 | `analysis_weekly` | hằng tuần | `history_analysis.py` → bảng `report_*` (Grafana: dashboard báo cáo định kỳ) |
 
 Không bật catchup: mỗi lần chạy tự bù phần bị lỡ (thời tiết lấy 2 ngày, chép TripUpdates đồng bộ cả thư mục, GTFS/lịch sử lấy bản mới nhất).
 
 Đã thử (13–14/12): cả 5 DAG chạy thành công và tự chạy theo lịch; nạp lịch sử 2025–2026 (~25,8 triệu điểm đo theo lịch, 23 tháng; Parquet 577 MB + ZIP 720 MB) và thời tiết 709 ngày; 7 bảng `report_*` có dữ liệu, dashboard báo cáo hiển thị đủ 7 panel. Trong lúc job phân tích ghi đè, bảng `report_*` trống vài giây (Grafana có thể hiện "No data" đúng lúc đó).
+
+Đã thử (14/12, nạp thêm 2020–2024): 7 năm, **92,4 triệu điểm đo theo lịch**, 83 tháng (01/2020–11/2026); Parquet 2,0 GiB + ZIP 2,3 GiB; ~5 phút/năm; job phân tích ~20 phút; thời tiết 2.538 ngày. File MBTA không đồng nhất: ZIP 2020 nén Deflate64 (zipfile của Python không đọc được → dùng commons-compress), tên cột khác nhau giữa các file trong cùng năm (→ chuẩn hoá theo từng file), vài dòng dính ký tự BOM (→ bỏ, có đếm: 7 dòng). Airflow (KubernetesExecutor) có lúc mất dấu pod worker và chạy lặp task đã xong: `history_load` lặp thì vô hại (năm đã nạp bỏ qua), nhưng `run_analysis` lặp kích hoạt phân tích 3 lần — lần thừa đang xếp hàng đã đánh dấu failed.
 
 Sự cố đã gặp khi cài (13/12): chart đòi ổ log ReadWriteMany (local-path không có) → dùng ổ `airflow-logs-rwo` tự tạo; job tạo bảng metadata chạy dạng Helm hook chờ lẫn nhau với `helm --wait` → tắt `useHelmHooks`; Helm cần `KUBECONFIG=/etc/rancher/k3s/k3s.yaml`.
 
