@@ -36,7 +36,7 @@
     "label": "Tuyến",
     "refresh": 2,
     "definition": "tuyến có dữ liệu; ❗ = bất thường",
-    "query": "with r as (select distinct route_id from route_delay_1m\n                where bucket > $__timeFrom()::timestamptz - interval '1 day' and bucket <= $__timeTo()::timestamptz),\n     ab as (select route_id from alert where kind = 'route_abnormal' and ended_at is null\n            and updated_at > now() - interval '5 minutes')\nselect route_id || case when route_id in (select route_id from ab) then '  ❗ Bất thường' else '' end as __text,\n       route_id as __value\nfrom r order by route_id in (select route_id from ab) desc, lpad(regexp_replace(route_id, '\\D', '', 'g'), 4, '0'), route_id"
+    "query": "with r as (select distinct route_id from stop_passage\n                where scheduled_ts > $__timeFrom()::timestamptz - interval '1 day' and scheduled_ts <= $__timeTo()::timestamptz),\n     ab as (select route_id from alert where kind = 'route_abnormal' and ended_at is null\n            and updated_at > now() - interval '5 minutes')\nselect route_id || case when route_id in (select route_id from ab) then '  ❗ Bất thường' else '' end as __text,\n       route_id as __value\nfrom r order by route_id in (select route_id from ab) desc, lpad(regexp_replace(route_id, '\\D', '', 'g'), 4, '0'), route_id"
    },
    {
     "type": "query",
@@ -135,7 +135,7 @@
    "id": 101,
    "type": "stat",
    "title": "Số xe theo trạng thái (theo bộ lọc)",
-   "description": "Trực tiếp: số xe đang ở mỗi trạng thái. Xem lại: số xe từng ở trạng thái đó trong khoảng đã chọn. Sớm: sớm hơn lịch trên 5 phút; Đúng giờ: ±5 phút; Trễ nhẹ: 5–10 phút; Trễ nghiêm trọng: trên 10 phút; Trễ bất thường: trễ hơn TB các xe khác cùng tuyến trên 15 phút (liên tục 3 phút); Đứng yên: di chuyển dưới 50 m trong 10 phút; Mất kết nối: không có vị trí mới quá 5 phút (ưu tiên hơn mọi trạng thái khác); Không rõ: chuyến chưa có dự đoán. Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
+   "description": "Trực tiếp: số xe đang ở mỗi trạng thái. Xem lại: số xe từng ở trạng thái đó trong khoảng đã chọn. Sớm: sớm hơn lịch trên 5 phút; Đúng giờ: ±5 phút; Trễ nhẹ: 5–10 phút; Trễ nghiêm trọng: trên 10 phút; Trễ bất thường: trễ hơn TB các xe khác cùng tuyến trên 15 phút (liên tục 3 phút); Đứng yên: di chuyển dưới 50 m trong 10 phút; Mất kết nối: không có vị trí mới quá 5 phút (ưu tiên hơn mọi trạng thái khác); Độ trễ là độ trễ thực tế tại trạm xe vừa qua; xe chưa qua trạm nào của chuyến tính là Đúng giờ. Không rõ: chuyến không có trong lịch (vd chuyến tăng cường). Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -333,7 +333,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       stop_id as \"Trạm kế tiếp\", status_code(status) as \"Mã\"\nfrom map_points($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) order by ts"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       passed_stop as \"Trạm vừa qua\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \"Qua lúc\",\n       next_stop as \"Trạm kế tiếp\",\n       case when next_stop = passed_stop then 'đang dừng tại trạm này'\n            when next_eta is not null then 'còn ' || greatest(0, round(extract(epoch from next_eta - now()) / 60)) || ' phút ('\n            || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \"Dự kiến đến trạm kế tiếp\",\n       status_code(status) as \"Mã\"\nfrom map_points($__timeFrom(), $__timeTo(), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) order by ts"
     },
     {
      "refId": "B",
@@ -545,7 +545,7 @@
    "id": 110,
    "type": "table",
    "title": "Theo xe",
-   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -625,7 +625,7 @@
    "id": 111,
    "type": "table",
    "title": "Theo tuyến",
-   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -705,7 +705,7 @@
    "id": 112,
    "type": "table",
    "title": "Theo khung giờ (giờ Boston)",
-   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -798,7 +798,7 @@
    "id": 120,
    "type": "table",
    "title": "Theo xe",
-   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -878,7 +878,7 @@
    "id": 121,
    "type": "table",
    "title": "Theo tuyến",
-   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -958,7 +958,7 @@
    "id": 122,
    "type": "table",
    "title": "Theo khung giờ (giờ Boston)",
-   "description": "Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1051,7 +1051,7 @@
    "id": 130,
    "type": "table",
    "title": "Tổng",
-   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1126,7 +1126,7 @@
    "id": 131,
    "type": "table",
    "title": "Theo tuyến",
-   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1201,7 +1201,7 @@
    "id": 132,
    "type": "table",
    "title": "Theo khung giờ (giờ Boston)",
-   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "description": "Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1288,7 +1288,7 @@
      "id": 6,
      "type": "table",
      "title": "10 tuyến trễ nhất (xe đang chạy)",
-     "description": "Trung bình độ trễ của các xe đang chạy trên từng tuyến, tính tại trạm kế tiếp.",
+     "description": "Trung bình độ trễ thực tế của các xe đang chạy trên từng tuyến, tại trạm mỗi xe vừa qua.",
      "datasource": {
       "type": "grafana-postgresql-datasource",
       "uid": "timescaledb"
@@ -1309,7 +1309,7 @@
        "format": "table",
        "rawQuery": true,
        "editorMode": "code",
-       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
+       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, passed_ts\n  from stop_passage where passed_ts > now() - interval '3 hours' and scheduled_ts > now() - interval '8 hours'\n  order by trip_id, passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
       }
      ],
      "fieldConfig": {
@@ -1380,7 +1380,7 @@
        "format": "table",
        "rawQuery": true,
        "editorMode": "code",
-       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts\n  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", stop_id as \"Trạm kế tiếp\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(predicted_ts at time zone 'America/New_York', 'HH24:MI') as \"Dự đoán\"\nfrom r where delay_sec > 300 order by delay_sec desc limit 50"
+       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, passed_ts\n  from stop_passage where passed_ts > now() - interval '3 hours' and scheduled_ts > now() - interval '8 hours'\n  order by trip_id, passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", coalesce(s.stop_name, r.stop_id) as \"Trạm vừa qua\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\"\nfrom r left join gtfs_stop s using (stop_id) where delay_sec > 300 order by delay_sec desc limit 50"
       }
      ],
      "options": {
@@ -1587,7 +1587,7 @@
     {
      "id": 8,
      "type": "timeseries",
-     "title": "Độ trễ trung bình toàn mạng theo thời gian",
+     "title": "Độ trễ thực tế trung bình toàn mạng theo thời gian (5 phút)",
      "description": "",
      "datasource": {
       "type": "grafana-postgresql-datasource",
@@ -1609,7 +1609,7 @@
        "format": "time_series",
        "rawQuery": true,
        "editorMode": "code",
-       "rawSql": "select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as \"Trễ TB (phút)\",\n       100.0 * sum(late_trips) / sum(trips) as \"% chuyến trễ\"\nfrom route_delay_1m where $__timeFilter(bucket) group by bucket order by bucket"
+       "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       100.0 * avg((delay_sec > 300)::int) as \"% lượt qua trạm trễ\"\nfrom stop_passage where $__timeFilter(passed_ts) group by 1 order by 1"
       }
      ],
      "fieldConfig": {
@@ -1623,7 +1623,7 @@
        {
         "matcher": {
          "id": "byName",
-         "options": "% chuyến trễ"
+         "options": "% lượt qua trạm trễ"
         },
         "properties": [
          {
@@ -1642,7 +1642,7 @@
     {
      "id": 9,
      "type": "timeseries",
-     "title": "Độ trễ theo thời gian – các tuyến đang chọn",
+     "title": "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút)",
      "description": "",
      "datasource": {
       "type": "grafana-postgresql-datasource",
@@ -1664,7 +1664,7 @@
        "format": "time_series",
        "rawQuery": true,
        "editorMode": "code",
-       "rawSql": "select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as \"Trễ TB (phút)\",\n       max(max_delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", sum(trips) as \"Số chuyến\"\nfrom route_delay_1m where pick(array[$route]::text[], route_id) and $__timeFilter(bucket) group by bucket order by bucket"
+       "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       max(delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", count(distinct trip_id) as \"Số chuyến\"\nfrom stop_passage where pick(array[$route]::text[], route_id) and $__timeFilter(passed_ts) group by 1 order by 1"
       }
      ],
      "fieldConfig": {
@@ -1700,8 +1700,8 @@
     {
      "id": 10,
      "type": "stat",
-     "title": "Đến trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
-     "description": "Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).",
+     "title": "Lượt qua trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
+     "description": "Tỷ lệ lượt xe qua trạm trễ trên 5 phút so với lịch, trong 1 giờ qua (thời điểm qua trạm lấy từ vị trí xe).",
      "datasource": {
       "type": "grafana-postgresql-datasource",
       "uid": "timescaledb"
@@ -1722,7 +1722,7 @@
        "format": "table",
        "rawQuery": true,
        "editorMode": "code",
-       "rawSql": "select 100.0 * avg((delay_sec > 300)::int) as \"Tỷ lệ\" from stop_arrival where observed_at > now() - interval '1 hour'"
+       "rawSql": "select 100.0 * avg((delay_sec > 300)::int) as \"Tỷ lệ\" from stop_passage\nwhere passed_ts > now() - interval '1 hour' and scheduled_ts > now() - interval '6 hours'"
       }
      ],
      "fieldConfig": {
@@ -1747,55 +1747,6 @@
       "graphMode": "none",
       "textMode": "value",
       "justifyMode": "center"
-     }
-    },
-    {
-     "id": 11,
-     "type": "timeseries",
-     "title": "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)",
-     "description": "Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 6,
-      "y": 94,
-      "w": 18,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "time_series",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as \"Dự đoán tại trạm kế tiếp (phút)\"\nfrom delay_event where $__timeFilter(ts) group by 1 order by 1"
-      },
-      {
-       "refId": "B",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "time_series",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select time_bucket('5 minutes', arrival_ts) as time, avg(delay_sec) / 60.0 as \"Thực tế khi đến trạm (phút)\"\nfrom stop_arrival where $__timeFilter(arrival_ts) group by 1 order by 1"
-      }
-     ],
-     "fieldConfig": {
-      "defaults": {
-       "unit": "none",
-       "custom": {
-        "lineWidth": 1
-       }
-      },
-      "overrides": []
      }
     }
    ]

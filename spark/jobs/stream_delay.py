@@ -1,8 +1,10 @@
 """Spark Structured Streaming: Kafka -> độ trễ xe buýt -> TimescaleDB. Chạy suốt phiên realtime (Deployment spark-streaming).
 
-Ba luồng ghi, mỗi lô ~20 giây:
+Bốn luồng ghi, mỗi lô ~20 giây:
 - vehicle_position: vị trí xe (bỏ trùng theo vehicle_id + ts).
-- delay_event: độ trễ dự đoán tại trạm kế tiếp của các chuyến ĐANG CHẠY (bỏ trùng theo trip_id + ts).
+- stop_passage: thời điểm xe thực sự qua trạm và độ trễ THỰC TẾ (delay_logic.stop_passages); mọi số liệu độ trễ
+  trên dashboard và cảnh báo dùng bảng này (quyết định 14/12). Mỗi trạm giữ lần quan sát sớm nhất.
+- delay_event: độ trễ DỰ ĐOÁN tại trạm kế tiếp (chỉ hiện trong khung thông tin khi trỏ chuột) của các chuyến ĐANG CHẠY (bỏ trùng theo trip_id + ts).
 - route_delay_1m: mỗi phút, độ trễ mới nhất của từng chuyến đang chạy rồi gộp theo tuyến (có watermark).
 Chuyến đang chạy = có vị trí xe trên đúng chuyến đó quanh thời điểm bản tin (nối bán phần giữa hai luồng,
 xem delay_logic.current_trips); TripUpdates có cả các chuyến sắp chạy, nay bị loại.
@@ -51,12 +53,13 @@ def refresh_alerts():
         conn.close()
 
 
-def upsert(table, cols, key, update=False, after=None):
-    """Hàm foreachBatch: ghi lô vào bảng tạm stg_<table>, rồi INSERT ... ON CONFLICT sang bảng chính; xong gọi after()."""
+def upsert(table, cols, key, update=False, after=None, sql=None):
+    """Hàm foreachBatch: ghi lô vào bảng tạm stg_<table>, rồi INSERT ... ON CONFLICT sang bảng chính (hoặc câu `sql`
+    tự viết); xong gọi after()."""
     c = ", ".join(cols)
     on_conflict = ("DO UPDATE SET " + ", ".join(f"{x} = EXCLUDED.{x}" for x in cols if x not in key)
                    if update else "DO NOTHING")
-    sql = f"INSERT INTO {table} ({c}) SELECT {c} FROM stg_{table} ON CONFLICT ({', '.join(key)}) {on_conflict}"
+    sql = sql or f"INSERT INTO {table} ({c}) SELECT {c} FROM stg_{table} ON CONFLICT ({', '.join(key)}) {on_conflict}"
 
     def write(batch, batch_id):
         batch = batch.select(*cols)
@@ -84,6 +87,10 @@ print(f"Lịch chạy: {gtfs}, ngày {dates}, {stop_times.count()} dòng giờ d
 (stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"))
  .write.mode("overwrite").option("truncate", "true")
  .jdbc(JDBC, "trip_last_stop", properties={"user": USER, "password": PASSWORD, "driver": "org.postgresql.Driver"}))
+# Tên trạm: hiển thị trạm vừa qua / trạm kế tiếp trong khung thông tin trên bản đồ
+(spark.read.parquet(f"{gtfs}/stops").select("stop_id", "stop_name")
+ .write.mode("overwrite").option("truncate", "true")
+ .jdbc(JDBC, "gtfs_stop", properties={"user": USER, "password": PASSWORD, "driver": "org.postgresql.Driver"}))
 
 pos = (L.positions(read("vehicle_positions")).withWatermark("ts", WATERMARK)
        .dropDuplicatesWithinWatermark(["vehicle_id", "ts"]))
@@ -95,17 +102,27 @@ POS_COLS = ["ts", "vehicle_id", "trip_id", "route_id", "direction_id", "lat", "l
             "stop_id", "current_stop_sequence", "occupancy_status", "fetched_at"]
 DELAY_COLS = ["ts", "trip_id", "route_id", "direction_id", "vehicle_id", "stop_id", "stop_sequence", "scheduled_ts",
               "predicted_ts", "delay_sec", "delay_level", "fetched_at"]
+PASS_COLS = ["trip_id", "stop_sequence", "scheduled_ts", "stop_id", "route_id", "direction_id", "vehicle_id",
+             "passed_ts", "delay_sec"]
+PASS_KEY = "trip_id, stop_sequence, scheduled_ts"
+# Trong một lô có thể có nhiều lần quan sát cùng một trạm: lấy lần sớm nhất; đã có trong bảng thì chỉ thay khi sớm hơn
+PASS_SQL = (f"INSERT INTO stop_passage ({', '.join(PASS_COLS)}) SELECT DISTINCT ON ({PASS_KEY}) {', '.join(PASS_COLS)} "
+            f"FROM stg_stop_passage ORDER BY {PASS_KEY}, passed_ts ON CONFLICT ({PASS_KEY}) DO UPDATE SET "
+            "passed_ts = EXCLUDED.passed_ts, delay_sec = EXCLUDED.delay_sec, vehicle_id = EXCLUDED.vehicle_id "
+            "WHERE EXCLUDED.passed_ts < stop_passage.passed_ts")
 ROUTE_COLS = ["bucket", "route_id", "trips", "avg_delay_sec", "max_delay_sec", "late_trips", "severe_trips"]
 
 
-def start(df, name, table, cols, key, update=False, mode="append", after=None):
+def start(df, name, table, cols, key, update=False, mode="append", after=None, sql=None):
     return (df.writeStream.queryName(name).outputMode(mode).trigger(processingTime=TRIGGER)
             .option("checkpointLocation", f"{CHECKPOINT}/{name}")
-            .foreachBatch(upsert(table, cols, key, update, after)).start())
+            .foreachBatch(upsert(table, cols, key, update, after, sql)).start())
 
 
 # Sau mỗi lô vị trí xe: đánh giá lại cảnh báo (mất tín hiệu cần chạy theo nhịp, kể cả khi xe không gửi gì mới)
 start(pos, "positions", "vehicle_position", POS_COLS, ["vehicle_id", "ts"], after=refresh_alerts)
+start(L.stop_passages(L.positions(read("vehicle_positions")), stop_times), "passages", "stop_passage", PASS_COLS, [],
+      sql=PASS_SQL)
 start(delays, "delays", "delay_event", DELAY_COLS, ["trip_id", "ts"])
 start(L.route_minute(delays), "route_minute", "route_delay_1m", ROUTE_COLS, ["route_id", "bucket"], update=True)
 spark.streams.awaitAnyTermination()

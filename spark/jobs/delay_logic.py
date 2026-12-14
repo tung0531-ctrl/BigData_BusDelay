@@ -1,6 +1,13 @@
 """Logic tính độ trễ, dùng chung cho job streaming và job test (chỉ dùng DataFrame API, không UDF).
 
-Quy tắc (ghi chú triển khai, mục 9):
+Độ trễ THỰC TẾ (quyết định 14/12, dùng cho mọi số liệu độ trễ): stop_passages
+- độ trễ = thời điểm xe thực sự qua trạm - giờ theo lịch của trạm đó; âm = sớm.
+- Lúc qua trạm, từ vị trí xe (~20 giây/lần): "STOPPED_AT k" -> đến trạm k; "đang tới trạm k" (IN_TRANSIT_TO/INCOMING_AT)
+  -> trạm k-1 đã qua. Trạm đầu (k = 1) chỉ tính lúc rời bến (xe có thể đứng chờ ở bến đầu rất lâu), so với giờ đi
+  theo lịch, như dữ liệu lịch sử MBTA. Mỗi trạm lấy lần quan sát sớm nhất (bảng stop_passage giữ giá trị nhỏ nhất).
+- Sai số ~20 giây (nhịp tải vị trí); một lần tải nhảy qua 2 trạm thì trạm bị nhảy không có số đo.
+
+Độ trễ DỰ ĐOÁN (chỉ hiển thị trong khung thông tin khi trỏ chuột, và cho các kiểm tra "chuyến đang có dự đoán"): trip_delays
 - độ trễ = giờ dự đoán đến trạm kế tiếp - giờ theo lịch tại trạm đó.
 - Trạm kế tiếp: phần tử đầu tiên của stop_time_update có giờ dự đoán và không SKIPPED.
   Chỉ có giờ đi (trạm đầu tuyến) thì so với giờ đi theo lịch.
@@ -43,7 +50,7 @@ def positions(raw):
         F.col("trip.route_id").alias("route_id"), F.col("trip.direction_id").cast("short").alias("direction_id"),
         F.col("position.latitude").alias("lat"), F.col("position.longitude").alias("lon"),
         F.col("position.bearing").cast("float").alias("bearing"), "current_status", "stop_id",
-        "current_stop_sequence", "occupancy_status", "fetched_at",
+        "current_stop_sequence", "occupancy_status", "fetched_at", F.col("trip.start_date").alias("start_date"),
     ).where(F.col("vehicle_id").isNotNull())
 
 
@@ -72,16 +79,42 @@ def trip_delays(raw, stop_times):
     j = t.join(stop_times, ["trip_id", "stop_sequence"])
     sched_sec = F.when(F.col("by_departure"), F.coalesce("departure_sec", "arrival_sec")) \
         .otherwise(F.coalesce("arrival_sec", "departure_sec"))
-    # nửa đêm ngày khai thác theo giờ Boston = 12:00 trưa giờ Boston - 12 giờ (đúng cả ngày đổi giờ mùa hè)
-    noon = F.to_utc_timestamp(F.to_timestamp(F.concat(F.col("start_date"), F.lit(" 12:00:00")),
-                                             "yyyyMMdd HH:mm:ss"), TZ)
-    sched_epoch = F.unix_seconds(noon) - 43200 + sched_sec
+    sched_epoch = service_midnight() + sched_sec
     d = (F.col("pred_epoch") - sched_epoch).cast("int")
     return j.select(
         "ts", "trip_id", "route_id", "direction_id", "vehicle_id", "stop_id", "stop_sequence",
         F.timestamp_seconds(sched_epoch).alias("scheduled_ts"), F.timestamp_seconds("pred_epoch").alias("predicted_ts"),
         d.alias("delay_sec"), delay_level(d).alias("delay_level"), "fetched_at",
     ).where(F.col("delay_sec").isNotNull())
+
+
+def service_midnight():
+    """Nửa đêm ngày khai thác (cột start_date, yyyyMMdd) theo giờ Boston, dạng epoch giây:
+    12:00 trưa giờ Boston - 12 giờ (đúng cả ngày đổi giờ mùa hè)."""
+    noon = F.to_utc_timestamp(F.to_timestamp(F.concat(F.col("start_date"), F.lit(" 12:00:00")),
+                                             "yyyyMMdd HH:mm:ss"), TZ)
+    return F.unix_seconds(noon) - 43200
+
+
+def stop_passages(positions, stop_times):
+    """Vị trí xe + lịch -> thời điểm xe qua trạm và độ trễ thực tế (mỗi vị trí cho 1–2 ứng viên, xem đầu file).
+    stop_times cần cột sched_stop_id. Có thể ra nhiều dòng cho cùng trạm: nơi ghi giữ lần sớm nhất."""
+    k = F.col("current_stop_sequence")
+    cand = F.array_compact(F.array(F.when((F.col("current_status") == "STOPPED_AT") & (k > 1), k),
+                                   F.when(k > 1, k - 1)))
+    p = (positions.where(F.col("trip_id").isNotNull() & F.col("start_date").isNotNull())
+         .select("ts", "trip_id", "route_id", "direction_id", "vehicle_id", "start_date",
+                 F.explode(cand).alias("stop_sequence")))
+    j = p.join(stop_times, ["trip_id", "stop_sequence"])
+    sched_sec = F.when(F.col("stop_sequence") == 1, F.coalesce("departure_sec", "arrival_sec")) \
+        .otherwise(F.coalesce("arrival_sec", "departure_sec"))
+    sched_epoch = service_midnight() + sched_sec
+    d = (F.unix_seconds("ts") - sched_epoch).cast("int")
+    return j.select(
+        "trip_id", "stop_sequence", F.timestamp_seconds(sched_epoch).alias("scheduled_ts"),
+        F.col("sched_stop_id").alias("stop_id"), "route_id", "direction_id", "vehicle_id",
+        F.col("ts").alias("passed_ts"), d.alias("delay_sec"),
+    ).where(F.abs("delay_sec") < 4 * 3600)  # lệch quá 4 giờ: gán chuyến sai, bỏ
 
 
 def current_trips(delays, positions):
@@ -133,7 +166,7 @@ def active_stop_times(spark, gtfs_path, dates):
     trips = (spark.read.parquet(f"{gtfs_path}/trips").join(routes, "route_id")
              .join(services.distinct(), "service_id").select("trip_id").distinct())
     return (spark.read.parquet(f"{gtfs_path}/stop_times").join(trips, "trip_id")
-            .select("trip_id", "stop_sequence", "arrival_sec", "departure_sec"))
+            .select("trip_id", "stop_sequence", "arrival_sec", "departure_sec", F.col("stop_id").alias("sched_stop_id")))
 
 
 def latest_gtfs(spark):

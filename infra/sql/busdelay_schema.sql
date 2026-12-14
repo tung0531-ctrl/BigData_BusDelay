@@ -99,6 +99,29 @@ CREATE TABLE IF NOT EXISTS stg_vehicle_position (LIKE vehicle_position);
 CREATE TABLE IF NOT EXISTS stg_delay_event (LIKE delay_event);
 CREATE TABLE IF NOT EXISTS stg_route_delay_1m (LIKE route_delay_1m);
 
+-- Độ trễ THỰC TẾ (quyết định 14/12): thời điểm xe thực sự qua trạm - giờ theo lịch, từ vị trí xe (Spark Streaming,
+-- delay_logic.stop_passages). Mỗi (chuyến, trạm, ngày) một dòng, giữ lần quan sát sớm nhất. Mọi số liệu độ trễ trên
+-- dashboard và cảnh báo dùng bảng này; delay_event (dự đoán) chỉ còn hiện trong khung thông tin khi trỏ chuột.
+CREATE TABLE IF NOT EXISTS stop_passage (
+  trip_id       text        NOT NULL,
+  stop_sequence integer     NOT NULL,
+  scheduled_ts  timestamptz NOT NULL,                 -- giờ theo lịch (trạm đầu: giờ đi; còn lại: giờ đến)
+  stop_id       text,
+  route_id      text,
+  direction_id  smallint,
+  vehicle_id    text,
+  passed_ts     timestamptz NOT NULL,                 -- lúc xe qua trạm (sai số ~20 giây)
+  delay_sec     integer,                              -- passed_ts - scheduled_ts; âm = sớm
+  PRIMARY KEY (trip_id, stop_sequence, scheduled_ts)
+);
+SELECT create_hypertable('stop_passage', by_range('scheduled_ts', INTERVAL '1 day'), if_not_exists => TRUE);
+CREATE INDEX IF NOT EXISTS stop_passage_trip ON stop_passage (trip_id, passed_ts DESC);
+CREATE INDEX IF NOT EXISTS stop_passage_passed ON stop_passage (passed_ts DESC);
+SELECT add_retention_policy('stop_passage', INTERVAL '4 weeks', if_not_exists => TRUE);
+CREATE TABLE IF NOT EXISTS stg_stop_passage (LIKE stop_passage);
+-- Tên trạm (GTFS stops), Spark Streaming ghi đè lúc khởi động
+CREATE TABLE IF NOT EXISTS gtfs_stop (stop_id text PRIMARY KEY, stop_name text);
+
 -- ===================== CẢNH BÁO (quyết định 14/12) =====================
 -- Mức trễ thường lệ theo tuyến/loại ngày/giờ (giờ Boston), do Spark Batch (history_analysis.py) ghi đè từ dữ liệu lịch sử.
 CREATE TABLE IF NOT EXISTS report_route_hour (
@@ -133,6 +156,7 @@ CREATE TABLE IF NOT EXISTS alert_candidate (
 -- Đánh giá lại mọi cảnh báo. Spark Streaming gọi sau mỗi lô vị trí xe (~20 giây). Mốc thời gian t = vị trí mới nhất
 -- (không dùng giờ hệ thống), nên phát lại dữ liệu cũ vẫn ra đúng cảnh báo. Trả về số cảnh báo được mở/cập nhật.
 --   route_abnormal: TB trễ hiện tại của tuyến (xe đang chạy) cao hơn mức thường lệ cùng tuyến/giờ >= 15 phút, >= 3 xe.
+--   (độ trễ = độ trễ THỰC TẾ tại trạm vừa qua, bảng stop_passage; xe chưa qua trạm nào không tính)
 --   vehicle_late:   xe trễ hơn TB các xe khác cùng tuyến >= 15 phút (không có xe khác: so mức thường lệ), liên tục 3 phút.
 --   stationary:     di chuyển < 50 m trong 10 phút, đang giữa hành trình.
 --   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua) và còn hơn
@@ -159,8 +183,10 @@ BEGIN
   -- 1, 2: trễ theo tuyến và theo xe (chuyến hiện tại của xe đang chạy, như dashboard)
   WITH v AS (SELECT DISTINCT ON (vehicle_id) vehicle_id, trip_id, route_id
              FROM vehicle_position WHERE ts > t - INTERVAL '5 minutes' AND ts <= t ORDER BY vehicle_id, ts DESC),
-       d AS (SELECT DISTINCT ON (trip_id) trip_id, delay_sec
-             FROM delay_event WHERE ts > t - INTERVAL '10 minutes' AND ts <= t ORDER BY trip_id, ts DESC),
+       -- độ trễ thực tế tại trạm vừa qua của chuyến hiện tại; chuyến chưa qua trạm nào thì chưa tính
+       d AS (SELECT DISTINCT ON (trip_id) trip_id, delay_sec FROM stop_passage
+             WHERE passed_ts > t - INTERVAL '3 hours' AND passed_ts <= t AND scheduled_ts > t - INTERVAL '8 hours'
+             ORDER BY trip_id, passed_ts DESC),
        r AS (SELECT v.vehicle_id, v.trip_id, v.route_id, d.delay_sec FROM v JOIN d USING (trip_id)),
        ra AS (SELECT route_id, count(*) AS n, sum(delay_sec)::float8 AS s FROM r GROUP BY route_id),
        base AS (SELECT ra.route_id,

@@ -75,11 +75,13 @@ print("route_minute: OK")
 
 vp = {"id": "y9", "vehicle": {"timestamp": utc(2026, 12, 11, 1, 0, 0), "current_status": "STOPPED_AT", "stop_id": "s",
                               "current_stop_sequence": 3, "position": {"latitude": 42.3, "longitude": -71.1, "bearing": 90},
-                              "trip": {"trip_id": "T1", "route_id": "1", "direction_id": 1}, "vehicle": {"id": "y9"}}}
+                              "trip": {"trip_id": "T1", "route_id": "1", "direction_id": 1, "start_date": "20261210"},
+                              "vehicle": {"id": "y9"}}}
 p = L.positions(spark.createDataFrame([Row(fetched_at=utc(2026, 12, 11, 1, 0, 5) * 1000, feed_ts=None,
                                            event_ts=utc(2026, 12, 11, 1, 0, 0) * 1000, entity_key="y9",
                                            entity=json.dumps(vp))], RAW)).first()
-assert (p.vehicle_id, p.route_id, p.lat, p.direction_id, p.ts) == ("y9", "1", 42.3, 1, datetime(2026, 12, 11, 1, 0)), p
+assert (p.vehicle_id, p.route_id, p.lat, p.direction_id, p.ts, p.start_date) == \
+    ("y9", "1", 42.3, 1, datetime(2026, 12, 11, 1, 0), "20261210"), p
 print("positions: OK")
 
 # Chỉ giữ chuyến đang chạy: T1 có vị trí 30 giây trước bản tin -> giữ; T2 có vị trí nhưng 10 phút trước -> bỏ;
@@ -95,6 +97,30 @@ pos = spark.createDataFrame([
 kept = L.current_trips(d, pos).collect()
 assert sorted(r.trip_id for r in kept) == ["T1", "T1"], kept  # 2 dòng vào = 2 dòng ra: không nhân bản theo số vị trí
 print("current_trips: OK")
+
+# Thời điểm qua trạm -> độ trễ thực tế. Chuyến P1 ngày 10/12 (EST, UTC-5): trạm 1 đi 08:00, trạm 2 đến 08:05,
+# trạm 3 đến 08:10, trạm 4 đến 08:15 (giờ Boston)
+st = spark.createDataFrame([("P1", 1, 8 * 3600, 8 * 3600 + 60, "a"), ("P1", 2, 8 * 3600 + 300, 8 * 3600 + 300, "b"),
+                            ("P1", 3, 8 * 3600 + 600, 8 * 3600 + 600, "c"), ("P1", 4, 8 * 3600 + 900, 8 * 3600 + 900, "d")],
+                           "trip_id string, stop_sequence int, arrival_sec int, departure_sec int, sched_stop_id string")
+b = lambda h, m, s=0: datetime(2026, 12, 10, h + 5, m, s)  # noqa: E731  giờ Boston -> UTC
+vp_rows = spark.createDataFrame([
+    (b(7, 55), "P1", "R", 0, "y1", "20261210", "STOPPED_AT", 1),     # chờ ở bến đầu: không tính
+    (b(8, 2), "P1", "R", 0, "y1", "20261210", "IN_TRANSIT_TO", 2),   # rời bến lúc 08:02 -> trạm 1 trễ 60 s (lịch đi 08:01)
+    (b(8, 8), "P1", "R", 0, "y1", "20261210", "STOPPED_AT", 2),      # trạm 2 lúc 08:08 (nhưng có lần sớm hơn 08:07 bên dưới)
+    (b(8, 7), "P1", "R", 0, "y1", "20261210", "STOPPED_AT", 3),      # trạm 3 lúc 08:07 -> sớm 180 s; trạm 2 qua lúc 08:07 -> trễ 120 s
+    (b(8, 20), "P1", "R", 0, "y1", "20261210", "IN_TRANSIT_TO", 4),  # trạm 3 qua lúc 08:20 (muộn hơn 08:07, nơi ghi bỏ)
+    (b(8, 30), "X9", "R", 0, "y2", "20261210", "STOPPED_AT", 5),     # chuyến không có trong lịch: bỏ
+], "ts timestamp, trip_id string, route_id string, direction_id short, vehicle_id string, start_date string,"
+   " current_status string, current_stop_sequence int")
+ps = L.stop_passages(vp_rows, st).collect()
+first = {}
+for r in ps:  # nơi ghi giữ lần sớm nhất cho mỗi trạm
+    if r.stop_sequence not in first or r.passed_ts < first[r.stop_sequence].passed_ts:
+        first[r.stop_sequence] = r
+assert {k: (v.delay_sec, v.stop_id) for k, v in first.items()} == {1: (60, "a"), 2: (120, "b"), 3: (-180, "c")}, first
+assert first[2].scheduled_ts == b(8, 5) and all(r.trip_id == "P1" for r in ps), ps
+print("stop_passages: OK", {k: v.delay_sec for k, v in sorted(first.items())})
 
 assert L.service_dates(datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)) == ["20261209", "20261210", "20261211"]
 print("ALL TESTS PASSED")

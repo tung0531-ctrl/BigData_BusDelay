@@ -9,13 +9,17 @@ SELECT r, CASE WHEN extract(isodow FROM t0 AT TIME ZONE 'America/New_York') IN (
        extract(hour FROM t0 AT TIME ZONE 'America/New_York')::int, 1000, 60
 FROM _t, unnest(ARRAY['TR1', 'TR2', 'TR5']) r;
 
--- Hàm tiện: ghi một vị trí và (nếu có) một bản tin độ trễ của xe v, chuyến tr, tuyến rt, lúc t0 + phút m
+-- Hàm tiện: ghi một vị trí và (nếu có) một bản tin dự đoán + một lần qua trạm (độ trễ thực tế) của xe v, chuyến tr, tuyến rt, lúc t0 + phút m
 CREATE FUNCTION pg_temp.put(v text, tr text, rt text, m numeric, lat float8, lon float8, seq int, delay int)
 RETURNS void LANGUAGE sql AS $$
   INSERT INTO vehicle_position (ts, vehicle_id, trip_id, route_id, lat, lon, current_status, current_stop_sequence, fetched_at)
   SELECT t0 + make_interval(secs => m * 60), v, tr, rt, lat, lon, 'IN_TRANSIT_TO', seq, t0 FROM _t;
   INSERT INTO delay_event (ts, trip_id, route_id, vehicle_id, stop_sequence, delay_sec, fetched_at)
   SELECT t0 + make_interval(secs => m * 60), tr, rt, v, seq + 1, delay, t0 FROM _t WHERE delay IS NOT NULL;
+  -- độ trễ thực tế: xe vừa qua trạm seq lúc này, trễ `delay` giây so với lịch
+  INSERT INTO stop_passage (trip_id, stop_sequence, scheduled_ts, route_id, vehicle_id, passed_ts, delay_sec)
+  SELECT tr, seq, t0 + make_interval(secs => m * 60 - delay), rt, v, t0 + make_interval(secs => m * 60), delay
+  FROM _t WHERE delay IS NOT NULL ON CONFLICT DO NOTHING;
 $$;
 
 -- Bước 1 (t0): TR1 cả tuyến trễ; B1 trễ hơn các xe khác cùng TR2; S1 đứng yên 10 phút; L1 mất tín hiệu từ t0 - 7 phút;

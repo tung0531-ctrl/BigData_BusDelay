@@ -27,10 +27,12 @@ LEVEL_FIELD = {
 # nên mọi số liệu "đang chạy" chỉ lấy chuyến trùng với chuyến hiện tại của xe (một xe một dòng).
 CURRENT = """select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon
   from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc"""
-LATEST_DELAY = """select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, predicted_ts
-  from delay_event where ts > now() - interval '10 minutes' order by trip_id, ts desc"""
+# Độ trễ THỰC TẾ (14/12): lần qua trạm gần nhất của mỗi chuyến (bảng stop_passage)
+LATEST_DELAY = """select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, passed_ts
+  from stop_passage where passed_ts > now() - interval '3 hours' and scheduled_ts > now() - interval '8 hours'
+  order by trip_id, passed_ts desc"""
 RUNNING = f"""v as ({CURRENT}), d as ({LATEST_DELAY}),
-r as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.predicted_ts from v join d using (trip_id))"""
+r as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))"""
 
 # Cảnh báo (bảng alert, do refresh_alerts() trong TimescaleDB mở/đóng). Chỉ tính cảnh báo được cập nhật trong 5 phút,
 # để khi luồng xử lý dừng thì dashboard không hiện cảnh báo cũ như đang mở.
@@ -80,7 +82,7 @@ def dashboard(uid, title, panels, time_from, refresh, variables=()):
 
 def route_variable(name="route", label="Tuyến"):
     return {"name": name, "label": label, "type": "query", "datasource": DS, "refresh": 2, "sort": 3,
-            "query": "select distinct route_id from route_delay_1m where bucket > now() - interval '7 days' order by 1",
+            "query": "select distinct route_id from stop_passage where scheduled_ts > now() - interval '7 days' order by 1",
             "definition": "tuyến có dữ liệu trong 7 ngày", "current": {"text": "1", "value": "1"}}
 
 
@@ -91,7 +93,7 @@ with {RUNNING}
 select route_id as "Tuyến", round(avg(delay_sec) / 60.0, 1) as "Trễ TB (phút)",
        round(max(delay_sec) / 60.0, 1) as "Trễ lớn nhất (phút)", count(*) as "Số xe"
 from r group by route_id order by 2 desc limit 10""",
-          desc="Trung bình độ trễ của các xe đang chạy trên từng tuyến, tính tại trạm kế tiếp.",
+          desc="Trung bình độ trễ thực tế của các xe đang chạy trên từng tuyến, tại trạm mỗi xe vừa qua.",
           fieldConfig={"defaults": {}, "overrides": [{"matcher": {"id": "byName", "options": "Trễ TB (phút)"},
                        "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background"}},
                                       {"id": "thresholds", "value": {"mode": "absolute", "steps": [
@@ -100,10 +102,10 @@ from r group by route_id order by 2 desc limit 10""",
           options={"showHeader": True}),
     panel(7, "table", "Xe đang trễ nhiều nhất", 15, 16, 9, 8, f"""
 with {RUNNING}
-select route_id as "Tuyến", vehicle_id as "Xe", stop_id as "Trạm kế tiếp",
+select route_id as "Tuyến", vehicle_id as "Xe", coalesce(s.stop_name, r.stop_id) as "Trạm vừa qua",
        round(delay_sec / 60.0, 1) as "Trễ (phút)", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as "Lịch",
-       to_char(predicted_ts at time zone 'America/New_York', 'HH24:MI') as "Dự đoán"
-from r where delay_sec > 300 order by delay_sec desc limit 50""",
+       to_char(passed_ts at time zone 'America/New_York', 'HH24:MI') as "Qua lúc"
+from r left join gtfs_stop s using (stop_id) where delay_sec > 300 order by delay_sec desc limit 50""",
           desc="Chuyến hiện tại của mỗi xe (một xe một dòng). Giờ hiển thị theo giờ Boston.", options={"showHeader": True}),
     panel(12, "table", "Cảnh báo đang mở", 0, 24, 14, 9, f"""
 select {ALERT_LABEL} as "Loại", route_id as "Tuyến", vehicle_id as "Xe",
@@ -128,39 +130,27 @@ from alert where $__timeFilter(started_at) group by 1, 2 order by 1""", fmt="tim
                        "overrides": [{"matcher": {"id": "byName", "options": t},
                                       "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
                                      for _, t, c in ALERTS]}),
-    panel(8, "timeseries", "Độ trễ trung bình toàn mạng theo thời gian", 0, 33, 12, 9, """
-select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as "Trễ TB (phút)",
-       100.0 * sum(late_trips) / sum(trips) as "% chuyến trễ"
-from route_delay_1m where $__timeFilter(bucket) group by bucket order by bucket""", fmt="time_series",
+    panel(8, "timeseries", "Độ trễ thực tế trung bình toàn mạng theo thời gian (5 phút)", 0, 33, 12, 9, """
+select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
+       100.0 * avg((delay_sec > 300)::int) as "% lượt qua trạm trễ"
+from stop_passage where $__timeFilter(passed_ts) group by 1 order by 1""", fmt="time_series",
           fieldConfig={"defaults": {"custom": {"lineWidth": 1, "fillOpacity": 10}}, "overrides": [
-              {"matcher": {"id": "byName", "options": "% chuyến trễ"},
+              {"matcher": {"id": "byName", "options": "% lượt qua trạm trễ"},
                "properties": [{"id": "unit", "value": "percent"}, {"id": "custom.axisPlacement", "value": "right"}]}]}),
-    panel(9, "timeseries", "Độ trễ theo thời gian – các tuyến đang chọn", 12, 33, 12, 9, """
-select bucket as time, sum(avg_delay_sec * trips) / sum(trips) / 60 as "Trễ TB (phút)",
-       max(max_delay_sec) / 60.0 as "Trễ lớn nhất (phút)", sum(trips) as "Số chuyến"
-from route_delay_1m where pick(array[$route]::text[], route_id) and $__timeFilter(bucket) group by bucket order by bucket""", fmt="time_series",
+    panel(9, "timeseries", "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút)", 12, 33, 12, 9, """
+select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
+       max(delay_sec) / 60.0 as "Trễ lớn nhất (phút)", count(distinct trip_id) as "Số chuyến"
+from stop_passage where pick(array[$route]::text[], route_id) and $__timeFilter(passed_ts) group by 1 order by 1""", fmt="time_series",
           fieldConfig={"defaults": {"custom": {"lineWidth": 1}}, "overrides": [
               {"matcher": {"id": "byName", "options": "Số chuyến"},
                "properties": [{"id": "custom.axisPlacement", "value": "right"},
                               {"id": "custom.drawStyle", "value": "bars"}, {"id": "custom.fillOpacity", "value": 20}]}]}),
-    # Độ trễ thực tế (ước lượng) khi đến trạm, từ bảng stop_arrival: bản dự đoán cuối khi xe còn cách trạm <= 60 giây.
-    # Đã kiểm chứng với STOPPED_AT (14/12): lệch trung vị 10 giây, 94% lệch dưới 1 phút.
-    stat(10, "Đến trạm trễ trên 5 phút (thực tế, 1 giờ qua)", 0, """
-select 100.0 * avg((delay_sec > 300)::int) as "Tỷ lệ" from stop_arrival where observed_at > now() - interval '1 hour'""",
+    stat(10, "Lượt qua trạm trễ trên 5 phút (thực tế, 1 giờ qua)", 0, """
+select 100.0 * avg((delay_sec > 300)::int) as "Tỷ lệ" from stop_passage
+where passed_ts > now() - interval '1 hour' and scheduled_ts > now() - interval '6 hours'""",
          unit="percent", color="red",
-         desc="Tỷ lệ lượt xe đến trạm trễ trên 5 phút so với lịch, trong 1 giờ qua. Giờ đến là ước lượng: bản dự đoán "
-              "cuối cùng khi xe còn cách trạm không quá 60 giây (kiểm chứng: lệch trung vị 10 giây so với lúc xe báo đang dừng).")
+         desc="Tỷ lệ lượt xe qua trạm trễ trên 5 phút so với lịch, trong 1 giờ qua (thời điểm qua trạm lấy từ vị trí xe).")
     | {"gridPos": {"x": 0, "y": 42, "w": 6, "h": 9}},
-    panel(11, "timeseries", "Độ trễ dự đoán và thực tế theo thời gian (toàn mạng, 5 phút)", 6, 42, 18, 9, """
-select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as "Dự đoán tại trạm kế tiếp (phút)"
-from delay_event where $__timeFilter(ts) group by 1 order by 1""", fmt="time_series",
-          desc="Dự đoán: độ trễ MBTA dự đoán tại trạm kế tiếp. Thực tế: độ trễ khi xe đến trạm (ước lượng).",
-          fieldConfig={"defaults": {"unit": "none", "custom": {"lineWidth": 1}}, "overrides": []})
-    | {"targets": [
-        target("""select time_bucket('5 minutes', ts) as time, avg(delay_sec) / 60.0 as "Dự đoán tại trạm kế tiếp (phút)"
-from delay_event where $__timeFilter(ts) group by 1 order by 1""", "time_series"),
-        dict(target("""select time_bucket('5 minutes', arrival_ts) as time, avg(delay_sec) / 60.0 as "Thực tế khi đến trạm (phút)"
-from stop_arrival where $__timeFilter(arrival_ts) group by 1 order by 1""", "time_series"), refId="B")]},
 ]
 
 # ---------- Dashboard 1: thời gian thực / xem lại (theo "Mô tả chức năng", 14/12) ----------
@@ -189,8 +179,8 @@ def variables():
     return [
         multi | {"name": "route", "label": "Tuyến", "refresh": 2, "definition": "tuyến có dữ liệu; ❗ = bất thường",
                  # ❗ khi TB trễ hiện tại của tuyến cao hơn mức TB các năm cùng giờ, cùng loại ngày trên 15 phút
-                 "query": """with r as (select distinct route_id from route_delay_1m
-                where bucket > $__timeFrom()::timestamptz - interval '1 day' and bucket <= $__timeTo()::timestamptz),
+                 "query": """with r as (select distinct route_id from stop_passage
+                where scheduled_ts > $__timeFrom()::timestamptz - interval '1 day' and scheduled_ts <= $__timeTo()::timestamptz),
      ab as (select route_id from alert where kind = 'route_abnormal' and ended_at is null
             and updated_at > now() - interval '5 minutes')
 select route_id || case when route_id in (select route_id from ab) then '  ❗ Bất thường' else '' end as __text,
@@ -217,7 +207,7 @@ def stats_tables(pid, y, sel, note):
         {"id": "thresholds", "value": {"mode": "absolute", "steps": [
             {"color": "blue", "value": None}, {"color": "green", "value": -5}, {"color": "orange", "value": 5},
             {"color": "red", "value": 10}]}}]}]}
-    desc = ("Độ trễ dự đoán tại trạm kế tiếp của các chuyến đang chạy (bản ghi ~20 giây/lần), trong cửa sổ đang xem "
+    desc = ("Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem "
             "(trực tiếp: từ 0h hôm nay; xem lại: khoảng đã chọn). " + note)
     return [
         panel(pid, "table", "Theo xe", 0, y, 8, 10, f"""
@@ -253,8 +243,8 @@ from compare_delay('{grp}', {F_ALL}) a left join compare_delay('{grp}', {F_SEL})
 order by a.sort_key"""
     desc = ("Đơn vị: phút. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, "
             "cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng "
-            "điều kiện. Lưu ý: hiện tại là độ trễ dự đoán tại trạm kế tiếp, lịch sử là độ trễ thực tế tại các mốc "
-            "thời gian. Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.")
+            "điều kiện. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). "
+            "Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.")
     return panel(pid, "table", title, x, y, w, 10, sql, desc=desc, options={"showHeader": True},
                  fieldConfig={"defaults": {"custom": {"minWidth": 50}}, "overrides": [{"matcher": {"id": "byName", "options": "Lệch so với các năm"},
                      "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
@@ -276,7 +266,12 @@ MAP_SQL = f"""select lat as latitude, lon as longitude, vehicle_id as "Xe", rout
        to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as "Thời điểm (Boston)",
        delay_min as "Trễ (phút)", status_label(status) as "Trạng thái",
        concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as "Cờ",
-       stop_id as "Trạm kế tiếp", status_code(status) as "Mã"
+       passed_stop as "Trạm vừa qua", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as "Qua lúc",
+       next_stop as "Trạm kế tiếp",
+       case when next_stop = passed_stop then 'đang dừng tại trạm này'
+            when next_eta is not null then 'còn ' || greatest(0, round(extract(epoch from next_eta - now()) / 60)) || ' phút ('
+            || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as "Dự kiến đến trạm kế tiếp",
+       status_code(status) as "Mã"
 from map_points({F_SEL}) order by ts"""
 FLAG_SQL = """select lat as latitude, lon as longitude, vehicle_id as "Xe", route_id as "Tuyến", alert as "Cảnh báo",
        detail as "Chi tiết" from map_flags('{k}', """ + F_SEL + ")"
@@ -305,7 +300,8 @@ from map_points({F_SEL})""",
                "Sớm: sớm hơn lịch trên 5 phút; Đúng giờ: ±5 phút; Trễ nhẹ: 5–10 phút; Trễ nghiêm trọng: trên 10 phút; "
                "Trễ bất thường: trễ hơn TB các xe khác cùng tuyến trên 15 phút (liên tục 3 phút); Đứng yên: di chuyển dưới "
                "50 m trong 10 phút; Mất kết nối: không có vị trí mới quá 5 phút (ưu tiên hơn mọi trạng thái khác); "
-               "Không rõ: chuyến chưa có dự đoán. Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
+               "Độ trễ là độ trễ thực tế tại trạm xe vừa qua; xe chưa qua trạm nào của chuyến tính là Đúng giờ. "
+               "Không rõ: chuyến không có trong lịch (vd chuyến tăng cường). Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
           options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
                    "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "justifyMode": "center",
                    "orientation": "vertical", "text": {"titleSize": 13, "valueSize": 26}},
