@@ -584,17 +584,30 @@
    }
   },
   {
+   "id": 140,
+   "type": "row",
+   "title": "Data toàn cục (toàn bộ dữ liệu theo thời gian; con lăn để phóng to/thu nhỏ, kéo để dời; vạch vàng = giờ đang xem)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 26,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
    "id": 108,
    "type": "volkovlabs-echarts-panel",
-   "title": "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 7 ngày; con lăn để phóng to/thu nhỏ, kéo để dời; vạch vàng = giờ đang xem trên bản đồ)",
-   "description": "Mỗi điểm là 5 phút: độ trễ thực tế trung bình và lớn nhất của các lượt xe qua trạm (tuyến đang chọn ở bộ lọc), và số chuyến có lượt qua trạm. Giờ Boston. Phóng to một đoạn bất thường rồi chọn mốc gần nhất ở ô \"Phát lại từ\" để xem lại các xe trên bản đồ; vạch vàng cho biết bản đồ đang ở giờ nào.",
+   "title": "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 7 ngày)",
+   "description": "Mỗi điểm là 5 phút: độ trễ thực tế trung bình và lớn nhất của các lượt xe qua trạm (tuyến đang chọn ở bộ lọc) và số chuyến có lượt qua trạm, trong 7 ngày (bằng khoảng phát lại). Phóng to một đoạn bất thường rồi chọn mốc gần nhất ở ô \"Phát lại từ\" để xem lại các xe trên bản đồ. Con lăn để phóng to/thu nhỏ, kéo để dời, thanh trượt bên dưới; vạch vàng \"đang xem\" = giờ bản đồ đang hiện. Giờ Boston.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
    },
    "gridPos": {
     "x": 0,
-    "y": 26,
+    "y": 27,
     "w": 24,
     "h": 10
    },
@@ -633,7 +646,322 @@
      "name": "default",
      "config": "{}"
     },
-    "getOption": "const fmt = (v) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit',\n  hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(v));\nconst frame = context.panel.data.series.find((f) => f.refId === 'A');\nconst col = (name) => { const f = frame && frame.fields.find((x) => x.name === name); return f ? Array.from(f.values) : []; };\nconst t = col('time');\n// đoạn không có dữ liệu (stream tắt) > 10 phút: chèn điểm rỗng để đường bị ngắt, không nối thẳng qua\nconst pts = (name) => {\n  const v = col(name);\n  const out = [];\n  t.forEach((x, i) => {\n    if (i > 0 && x - t[i - 1] > 10 * 60e3) out.push([t[i - 1] + 5 * 60e3, null]);\n    out.push([x, v[i]]);\n  });\n  return out;\n};\nconst cf = context.panel.data.series.find((f) => f.refId === 'B');\nconst clock = cf && cf.fields.length && cf.fields[0].values.length ? Array.from(cf.fields[0].values)[0] : null;\n// giữ khung đang phóng to khi dashboard tự làm mới; mặc định: 24 giờ gần nhất\nconst last = t.length ? t[t.length - 1] : Date.now();\nlet zoom = { startValue: last - 24 * 3600e3, endValue: last };\nconst old = context.panel.chart.getOption();\nif (old && old.dataZoom && old.dataZoom.length && old.dataZoom[0].startValue != null) {\n  const z = old.dataZoom[0];\n  // đang xem tới cuối thì cửa sổ trượt theo dữ liệu mới; đang xem đoạn cũ thì giữ nguyên\n  const atEnd = z.endValue >= (old.series && old.series[0] && old.series[0].data.length\n    ? old.series[0].data[old.series[0].data.length - 1][0] : last) - 60e3;\n  zoom = atEnd ? { startValue: last - (z.endValue - z.startValue), endValue: last } : { startValue: z.startValue, endValue: z.endValue };\n}\nconst txt = { color: 'rgba(204, 204, 220, .85)' };\nreturn {\n  backgroundColor: 'transparent',\n  animation: false,\n  tooltip: {\n    trigger: 'axis',\n    formatter: (ps) => fmt(ps[0].value[0]) + ' (giờ Boston)<br/>' + ps.map((p) => p.marker + p.seriesName + ': '\n      + (p.value[1] == null ? '–' : Math.round(p.value[1] * 10) / 10)).join('<br/>'),\n  },\n  legend: { bottom: 0, textStyle: txt },\n  grid: { left: 50, right: 55, top: 25, bottom: 70 },\n  xAxis: { type: 'time', axisLabel: { ...txt, formatter: (v) => fmt(v), hideOverlap: true } },\n  yAxis: [\n    { type: 'value', name: 'phút', nameTextStyle: txt, axisLabel: txt, splitLine: { lineStyle: { color: 'rgba(204,204,220,.12)' } } },\n    { type: 'value', name: 'số chuyến', nameTextStyle: txt, axisLabel: txt, splitLine: { show: false } },\n  ],\n  dataZoom: [\n    { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...zoom },\n    { type: 'slider', xAxisIndex: 0, filterMode: 'none', bottom: 28, height: 18, labelFormatter: (v) => fmt(v), textStyle: txt, ...zoom },\n  ],\n  series: [\n    { name: 'Trễ TB (phút)', type: 'line', showSymbol: false, data: pts('Trễ TB (phút)'), color: '#5794F2', lineStyle: { width: 1.5 },\n      markLine: clock ? { symbol: 'none', silent: true, data: [{ xAxis: clock }], lineStyle: { color: '#FADE2A', type: 'dashed', width: 1.5 },\n                          label: { formatter: 'đang xem', color: '#FADE2A' } } : undefined },\n    { name: 'Trễ lớn nhất (phút)', type: 'line', showSymbol: false, data: pts('Trễ lớn nhất (phút)'), color: '#F2495C', lineStyle: { width: 1 } },\n    { name: 'Số chuyến', type: 'bar', yAxisIndex: 1, data: pts('Số chuyến'), color: 'rgba(115, 191, 105, .35)', barMaxWidth: 4 },\n  ],\n};"
+    "getOption": "const S = [{\"name\": \"Trễ TB (phút)\", \"type\": \"line\", \"color\": \"#5794F2\"}, {\"name\": \"Trễ lớn nhất (phút)\", \"type\": \"line\", \"color\": \"#F2495C\", \"width\": 1}, {\"name\": \"Số chuyến\", \"type\": \"bar\", \"color\": \"rgba(115, 191, 105, .35)\", \"axis\": 1}];  // [{name, type: line|bar, color, axis, width, stack}]\nconst AX = [\"phút\", \"số chuyến\"];   // tên trục tung trái, phải\nconst fmt = (v) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit',\n  hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(v));\nconst frame = context.panel.data.series.find((f) => f.refId === 'A');\nconst col = (name) => { const f = frame && frame.fields.find((x) => x.name === name); return f ? Array.from(f.values) : []; };\nconst t = col('time');\n// đường: đoạn không có dữ liệu (stream tắt) dài hơn 3 bước thì chèn điểm rỗng để đường bị ngắt, không nối thẳng qua\nconst step = t.length > 1 ? Math.min(...t.slice(1, 50).map((x, i) => x - t[i])) : 300e3;\nconst pts = (name, line) => {\n  const v = col(name);\n  const out = [];\n  t.forEach((x, i) => {\n    if (line && i > 0 && x - t[i - 1] > 3 * step) out.push([t[i - 1] + step, null]);\n    out.push([x, v[i]]);\n  });\n  return out;\n};\nconst cf = context.panel.data.series.find((f) => f.refId === 'B');\nconst clock = cf && cf.fields.length && cf.fields[0].values.length ? Array.from(cf.fields[0].values)[0] : null;\n// giữ khung đang phóng to khi dashboard tự làm mới; mặc định: 24 giờ gần nhất\nconst last = t.length ? t[t.length - 1] : Date.now();\nlet zoom = { startValue: last - 24 * 3600e3, endValue: last };\nconst old = context.panel.chart.getOption();\nif (old && old.dataZoom && old.dataZoom.length && old.dataZoom[0].startValue != null) {\n  const z = old.dataZoom[0];\n  const od = old.series && old.series[0] && old.series[0].data;\n  // đang xem tới cuối thì cửa sổ trượt theo dữ liệu mới; đang xem đoạn cũ thì giữ nguyên\n  const atEnd = z.endValue >= (od && od.length ? od[od.length - 1][0] : last) - 60e3;\n  zoom = atEnd ? { startValue: last - (z.endValue - z.startValue), endValue: last } : { startValue: z.startValue, endValue: z.endValue };\n}\nconst txt = { color: 'rgba(204, 204, 220, .85)' };\nreturn {\n  backgroundColor: 'transparent',\n  animation: false,\n  tooltip: {\n    trigger: 'axis',\n    formatter: (ps) => fmt(ps[0].value[0]) + ' (giờ Boston)<br/>' + ps.map((p) => p.marker + p.seriesName + ': '\n      + (p.value[1] == null ? '–' : Math.round(p.value[1] * 10) / 10)).join('<br/>'),\n  },\n  legend: { bottom: 0, textStyle: txt },\n  grid: { left: 50, right: 55, top: 25, bottom: 70 },\n  xAxis: { type: 'time', axisLabel: { ...txt, formatter: (v) => fmt(v), hideOverlap: true } },\n  yAxis: AX.map((a, i) => ({ type: 'value', name: a, nameTextStyle: txt, axisLabel: txt,\n    splitLine: i ? { show: false } : { lineStyle: { color: 'rgba(204,204,220,.12)' } } })),\n  dataZoom: [\n    { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...zoom },\n    { type: 'slider', xAxisIndex: 0, filterMode: 'none', bottom: 28, height: 18, labelFormatter: (v) => fmt(v), textStyle: txt, ...zoom },\n  ],\n  series: S.map((s, i) => ({\n    name: s.name, type: s.type, yAxisIndex: s.axis || 0, data: pts(s.name, s.type === 'line'), color: s.color, stack: s.stack,\n    showSymbol: false, lineStyle: { width: s.width || 1.5 }, barMaxWidth: 6,\n    markLine: i === 0 && clock ? { symbol: 'none', silent: true, data: [{ xAxis: clock }],\n      lineStyle: { color: '#FADE2A', type: 'dashed', width: 1.5 }, label: { formatter: 'đang xem', color: '#FADE2A' } } : undefined,\n  })),\n};"
+   }
+  },
+  {
+   "id": 8,
+   "type": "volkovlabs-echarts-panel",
+   "title": "Độ trễ thực tế trung bình toàn mạng theo thời gian (5 phút, toàn bộ dữ liệu)",
+   "description": "Mọi tuyến, mọi lượt xe qua trạm trong toàn bộ dữ liệu đang giữ (tối đa 4 tuần). Đường cam: tỷ lệ lượt qua trạm trễ trên 5 phút so với lịch (thay cho ô số \"Lượt qua trạm trễ trên 5 phút\" cũ). Con lăn để phóng to/thu nhỏ, kéo để dời, thanh trượt bên dưới; vạch vàng \"đang xem\" = giờ bản đồ đang hiện. Giờ Boston.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 37,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       100.0 * avg((delay_sec > 300)::int) as \"% lượt qua trạm trễ trên 5 phút\"\nfrom stop_passage group by 1 order by 1"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select t1 as clock from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
+    }
+   ],
+   "options": {
+    "renderer": "canvas",
+    "map": "none",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    },
+    "themeEditor": {
+     "name": "default",
+     "config": "{}"
+    },
+    "getOption": "const S = [{\"name\": \"Trễ TB (phút)\", \"type\": \"line\", \"color\": \"#5794F2\"}, {\"name\": \"% lượt qua trạm trễ trên 5 phút\", \"type\": \"line\", \"color\": \"#FF9830\", \"axis\": 1, \"width\": 1}];  // [{name, type: line|bar, color, axis, width, stack}]\nconst AX = [\"phút\", \"%\"];   // tên trục tung trái, phải\nconst fmt = (v) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit',\n  hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(v));\nconst frame = context.panel.data.series.find((f) => f.refId === 'A');\nconst col = (name) => { const f = frame && frame.fields.find((x) => x.name === name); return f ? Array.from(f.values) : []; };\nconst t = col('time');\n// đường: đoạn không có dữ liệu (stream tắt) dài hơn 3 bước thì chèn điểm rỗng để đường bị ngắt, không nối thẳng qua\nconst step = t.length > 1 ? Math.min(...t.slice(1, 50).map((x, i) => x - t[i])) : 300e3;\nconst pts = (name, line) => {\n  const v = col(name);\n  const out = [];\n  t.forEach((x, i) => {\n    if (line && i > 0 && x - t[i - 1] > 3 * step) out.push([t[i - 1] + step, null]);\n    out.push([x, v[i]]);\n  });\n  return out;\n};\nconst cf = context.panel.data.series.find((f) => f.refId === 'B');\nconst clock = cf && cf.fields.length && cf.fields[0].values.length ? Array.from(cf.fields[0].values)[0] : null;\n// giữ khung đang phóng to khi dashboard tự làm mới; mặc định: 24 giờ gần nhất\nconst last = t.length ? t[t.length - 1] : Date.now();\nlet zoom = { startValue: last - 24 * 3600e3, endValue: last };\nconst old = context.panel.chart.getOption();\nif (old && old.dataZoom && old.dataZoom.length && old.dataZoom[0].startValue != null) {\n  const z = old.dataZoom[0];\n  const od = old.series && old.series[0] && old.series[0].data;\n  // đang xem tới cuối thì cửa sổ trượt theo dữ liệu mới; đang xem đoạn cũ thì giữ nguyên\n  const atEnd = z.endValue >= (od && od.length ? od[od.length - 1][0] : last) - 60e3;\n  zoom = atEnd ? { startValue: last - (z.endValue - z.startValue), endValue: last } : { startValue: z.startValue, endValue: z.endValue };\n}\nconst txt = { color: 'rgba(204, 204, 220, .85)' };\nreturn {\n  backgroundColor: 'transparent',\n  animation: false,\n  tooltip: {\n    trigger: 'axis',\n    formatter: (ps) => fmt(ps[0].value[0]) + ' (giờ Boston)<br/>' + ps.map((p) => p.marker + p.seriesName + ': '\n      + (p.value[1] == null ? '–' : Math.round(p.value[1] * 10) / 10)).join('<br/>'),\n  },\n  legend: { bottom: 0, textStyle: txt },\n  grid: { left: 50, right: 55, top: 25, bottom: 70 },\n  xAxis: { type: 'time', axisLabel: { ...txt, formatter: (v) => fmt(v), hideOverlap: true } },\n  yAxis: AX.map((a, i) => ({ type: 'value', name: a, nameTextStyle: txt, axisLabel: txt,\n    splitLine: i ? { show: false } : { lineStyle: { color: 'rgba(204,204,220,.12)' } } })),\n  dataZoom: [\n    { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...zoom },\n    { type: 'slider', xAxisIndex: 0, filterMode: 'none', bottom: 28, height: 18, labelFormatter: (v) => fmt(v), textStyle: txt, ...zoom },\n  ],\n  series: S.map((s, i) => ({\n    name: s.name, type: s.type, yAxisIndex: s.axis || 0, data: pts(s.name, s.type === 'line'), color: s.color, stack: s.stack,\n    showSymbol: false, lineStyle: { width: s.width || 1.5 }, barMaxWidth: 6,\n    markLine: i === 0 && clock ? { symbol: 'none', silent: true, data: [{ xAxis: clock }],\n      lineStyle: { color: '#FADE2A', type: 'dashed', width: 1.5 }, label: { formatter: 'đang xem', color: '#FADE2A' } } : undefined,\n  })),\n};"
+   }
+  },
+  {
+   "id": 13,
+   "type": "volkovlabs-echarts-panel",
+   "title": "Cảnh báo mới theo thời gian (15 phút, toàn bộ dữ liệu)",
+   "description": "Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại, trong toàn bộ dữ liệu. Con lăn để phóng to/thu nhỏ, kéo để dời, thanh trượt bên dưới; vạch vàng \"đang xem\" = giờ bản đồ đang hiện. Giờ Boston.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 37,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select time_bucket('15 minutes', started_at) as time, count(*) filter (where kind = 'route_abnormal') as \"Tuyến trễ bất thường\", count(*) filter (where kind = 'vehicle_late') as \"Xe trễ nghiêm trọng\", count(*) filter (where kind = 'stationary') as \"Xe đứng yên\", count(*) filter (where kind = 'signal_lost') as \"Mất tín hiệu\"\nfrom alert group by 1 order by 1"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select t1 as clock from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
+    }
+   ],
+   "options": {
+    "renderer": "canvas",
+    "map": "none",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    },
+    "themeEditor": {
+     "name": "default",
+     "config": "{}"
+    },
+    "getOption": "const S = [{\"name\": \"Tuyến trễ bất thường\", \"type\": \"bar\", \"color\": \"red\", \"stack\": \"cb\"}, {\"name\": \"Xe trễ nghiêm trọng\", \"type\": \"bar\", \"color\": \"purple\", \"stack\": \"cb\"}, {\"name\": \"Xe đứng yên\", \"type\": \"bar\", \"color\": \"yellow\", \"stack\": \"cb\"}, {\"name\": \"Mất tín hiệu\", \"type\": \"bar\", \"color\": \"#f2f2f2\", \"stack\": \"cb\"}];  // [{name, type: line|bar, color, axis, width, stack}]\nconst AX = [\"số cảnh báo\"];   // tên trục tung trái, phải\nconst fmt = (v) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'America/New_York', day: '2-digit', month: '2-digit',\n  hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(v));\nconst frame = context.panel.data.series.find((f) => f.refId === 'A');\nconst col = (name) => { const f = frame && frame.fields.find((x) => x.name === name); return f ? Array.from(f.values) : []; };\nconst t = col('time');\n// đường: đoạn không có dữ liệu (stream tắt) dài hơn 3 bước thì chèn điểm rỗng để đường bị ngắt, không nối thẳng qua\nconst step = t.length > 1 ? Math.min(...t.slice(1, 50).map((x, i) => x - t[i])) : 300e3;\nconst pts = (name, line) => {\n  const v = col(name);\n  const out = [];\n  t.forEach((x, i) => {\n    if (line && i > 0 && x - t[i - 1] > 3 * step) out.push([t[i - 1] + step, null]);\n    out.push([x, v[i]]);\n  });\n  return out;\n};\nconst cf = context.panel.data.series.find((f) => f.refId === 'B');\nconst clock = cf && cf.fields.length && cf.fields[0].values.length ? Array.from(cf.fields[0].values)[0] : null;\n// giữ khung đang phóng to khi dashboard tự làm mới; mặc định: 24 giờ gần nhất\nconst last = t.length ? t[t.length - 1] : Date.now();\nlet zoom = { startValue: last - 24 * 3600e3, endValue: last };\nconst old = context.panel.chart.getOption();\nif (old && old.dataZoom && old.dataZoom.length && old.dataZoom[0].startValue != null) {\n  const z = old.dataZoom[0];\n  const od = old.series && old.series[0] && old.series[0].data;\n  // đang xem tới cuối thì cửa sổ trượt theo dữ liệu mới; đang xem đoạn cũ thì giữ nguyên\n  const atEnd = z.endValue >= (od && od.length ? od[od.length - 1][0] : last) - 60e3;\n  zoom = atEnd ? { startValue: last - (z.endValue - z.startValue), endValue: last } : { startValue: z.startValue, endValue: z.endValue };\n}\nconst txt = { color: 'rgba(204, 204, 220, .85)' };\nreturn {\n  backgroundColor: 'transparent',\n  animation: false,\n  tooltip: {\n    trigger: 'axis',\n    formatter: (ps) => fmt(ps[0].value[0]) + ' (giờ Boston)<br/>' + ps.map((p) => p.marker + p.seriesName + ': '\n      + (p.value[1] == null ? '–' : Math.round(p.value[1] * 10) / 10)).join('<br/>'),\n  },\n  legend: { bottom: 0, textStyle: txt },\n  grid: { left: 50, right: 55, top: 25, bottom: 70 },\n  xAxis: { type: 'time', axisLabel: { ...txt, formatter: (v) => fmt(v), hideOverlap: true } },\n  yAxis: AX.map((a, i) => ({ type: 'value', name: a, nameTextStyle: txt, axisLabel: txt,\n    splitLine: i ? { show: false } : { lineStyle: { color: 'rgba(204,204,220,.12)' } } })),\n  dataZoom: [\n    { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...zoom },\n    { type: 'slider', xAxisIndex: 0, filterMode: 'none', bottom: 28, height: 18, labelFormatter: (v) => fmt(v), textStyle: txt, ...zoom },\n  ],\n  series: S.map((s, i) => ({\n    name: s.name, type: s.type, yAxisIndex: s.axis || 0, data: pts(s.name, s.type === 'line'), color: s.color, stack: s.stack,\n    showSymbol: false, lineStyle: { width: s.width || 1.5 }, barMaxWidth: 6,\n    markLine: i === 0 && clock ? { symbol: 'none', silent: true, data: [{ xAxis: clock }],\n      lineStyle: { color: '#FADE2A', type: 'dashed', width: 1.5 }, label: { formatter: 'đang xem', color: '#FADE2A' } } : undefined,\n  })),\n};"
+   }
+  },
+  {
+   "id": 141,
+   "type": "row",
+   "title": "Data cục bộ (tại giờ đang xem: trực tiếp = bây giờ, phát lại = giờ đang phát)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 47,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 6,
+   "type": "table",
+   "title": "10 tuyến trễ nhất (xe đang chạy)",
+   "description": "Tại giờ đang xem: trung bình độ trễ thực tế của các xe đang chạy trên từng tuyến, tại trạm mỗi xe vừa qua.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 48,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "with w as (select t1 as c from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))),\nv as (select distinct on (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id\n      from vehicle_position p, w where p.ts > w.c - interval '5 minutes' and p.ts <= w.c order by p.vehicle_id, p.ts desc),\nd as (select distinct on (s.trip_id) s.trip_id, s.stop_id, s.delay_sec, s.scheduled_ts, s.passed_ts\n      from stop_passage s, w where s.passed_ts > w.c - interval '3 hours' and s.passed_ts <= w.c\n        and s.scheduled_ts > w.c - interval '8 hours' order by s.trip_id, s.passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Trễ TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true
+   }
+  },
+  {
+   "id": 7,
+   "type": "table",
+   "title": "Xe đang trễ nhiều nhất",
+   "description": "Tại giờ đang xem: các xe đang chạy trễ trên 5 phút, chuyến hiện tại của mỗi xe (một xe một dòng). Giờ Boston.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 48,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "with w as (select t1 as c from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))),\nv as (select distinct on (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id\n      from vehicle_position p, w where p.ts > w.c - interval '5 minutes' and p.ts <= w.c order by p.vehicle_id, p.ts desc),\nd as (select distinct on (s.trip_id) s.trip_id, s.stop_id, s.delay_sec, s.scheduled_ts, s.passed_ts\n      from stop_passage s, w where s.passed_ts > w.c - interval '3 hours' and s.passed_ts <= w.c\n        and s.scheduled_ts > w.c - interval '8 hours' order by s.trip_id, s.passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", coalesce(s.stop_name, r.stop_id) as \"Trạm vừa qua\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\"\nfrom r left join gtfs_stop s using (stop_id) where delay_sec > 300 order by delay_sec desc limit 50"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   }
+  },
+  {
+   "id": 12,
+   "type": "table",
+   "title": "Cảnh báo đang mở",
+   "description": "Tại giờ đang xem: các cảnh báo đang mở lúc đó, mỗi sự việc một dòng; kéo dài tính tới giờ đang xem. Giờ Boston. Cảnh báo được đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 57,
+    "w": 24,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'DD/MM HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from least(coalesce(ended_at, updated_at), w.c) - started_at) / 60) as \"Kéo dài (phút)\",\n       detail as \"Chi tiết\"\nfrom alert a, (select t1 as c from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))) w\nwhere a.started_at <= w.c and ((a.ended_at is null and a.updated_at > w.c - interval '5 minutes') or a.ended_at >= w.c)\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Loại"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "Tuyến trễ bất thường": {
+            "color": "red",
+            "index": 0
+           },
+           "Xe trễ nghiêm trọng": {
+            "color": "purple",
+            "index": 1
+           },
+           "Xe đứng yên": {
+            "color": "yellow",
+            "index": 2
+           },
+           "Mất tín hiệu": {
+            "color": "#f2f2f2",
+            "index": 3
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Chi tiết"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 480
+       }
+      ]
+     }
+    ]
    }
   },
   {
@@ -643,7 +971,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 36,
+    "y": 66,
     "w": 24,
     "h": 1
    },
@@ -660,7 +988,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 37,
+    "y": 67,
     "w": 8,
     "h": 10
    },
@@ -740,7 +1068,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 37,
+    "y": 67,
     "w": 8,
     "h": 10
    },
@@ -820,7 +1148,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 37,
+    "y": 67,
     "w": 8,
     "h": 10
    },
@@ -896,7 +1224,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 47,
+    "y": 77,
     "w": 24,
     "h": 1
    },
@@ -913,7 +1241,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 48,
+    "y": 78,
     "w": 8,
     "h": 10
    },
@@ -993,7 +1321,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 48,
+    "y": 78,
     "w": 8,
     "h": 10
    },
@@ -1073,7 +1401,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 48,
+    "y": 78,
     "w": 8,
     "h": 10
    },
@@ -1149,7 +1477,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 58,
+    "y": 88,
     "w": 24,
     "h": 1
    },
@@ -1166,7 +1494,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 59,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1243,7 +1571,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 59,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1332,7 +1660,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 59,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1409,427 +1737,6 @@
      }
     ]
    }
-  },
-  {
-   "id": 106,
-   "type": "row",
-   "title": "Khác",
-   "collapsed": true,
-   "gridPos": {
-    "x": 0,
-    "y": 69,
-    "w": 24,
-    "h": 1
-   },
-   "panels": [
-    {
-     "id": 6,
-     "type": "table",
-     "title": "10 tuyến trễ nhất (xe đang chạy)",
-     "description": "Trung bình độ trễ thực tế của các xe đang chạy trên từng tuyến, tại trạm mỗi xe vừa qua.",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 15,
-      "y": 70,
-      "w": 9,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "table",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, passed_ts\n  from stop_passage where passed_ts > now() - interval '3 hours' and scheduled_ts > now() - interval '8 hours'\n  order by trip_id, passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
-      }
-     ],
-     "fieldConfig": {
-      "defaults": {},
-      "overrides": [
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Trễ TB (phút)"
-        },
-        "properties": [
-         {
-          "id": "custom.cellOptions",
-          "value": {
-           "type": "color-background"
-          }
-         },
-         {
-          "id": "thresholds",
-          "value": {
-           "mode": "absolute",
-           "steps": [
-            {
-             "color": "green",
-             "value": null
-            },
-            {
-             "color": "orange",
-             "value": 5
-            },
-            {
-             "color": "red",
-             "value": 10
-            }
-           ]
-          }
-         }
-        ]
-       }
-      ]
-     },
-     "options": {
-      "showHeader": true
-     }
-    },
-    {
-     "id": 7,
-     "type": "table",
-     "title": "Xe đang trễ nhiều nhất",
-     "description": "Chuyến hiện tại của mỗi xe (một xe một dòng). Giờ hiển thị theo giờ Boston.",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 15,
-      "y": 79,
-      "w": 9,
-      "h": 8
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "table",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "with v as (select distinct on (vehicle_id) vehicle_id, trip_id, route_id, lat, lon\n  from vehicle_position where ts > now() - interval '5 minutes' order by vehicle_id, ts desc), d as (select distinct on (trip_id) trip_id, stop_id, delay_sec, scheduled_ts, passed_ts\n  from stop_passage where passed_ts > now() - interval '3 hours' and scheduled_ts > now() - interval '8 hours'\n  order by trip_id, passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", coalesce(s.stop_name, r.stop_id) as \"Trạm vừa qua\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\"\nfrom r left join gtfs_stop s using (stop_id) where delay_sec > 300 order by delay_sec desc limit 50"
-      }
-     ],
-     "options": {
-      "showHeader": true
-     }
-    },
-    {
-     "id": 12,
-     "type": "table",
-     "title": "Cảnh báo đang mở",
-     "description": "Mỗi sự việc một dòng; tự đóng khi điều kiện hết. Giờ theo giờ Boston. Đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 0,
-      "y": 87,
-      "w": 14,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "table",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from updated_at - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom alert where ended_at is null and updated_at > now() - interval '5 minutes'\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
-      }
-     ],
-     "options": {
-      "showHeader": true
-     },
-     "fieldConfig": {
-      "defaults": {},
-      "overrides": [
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Loại"
-        },
-        "properties": [
-         {
-          "id": "mappings",
-          "value": [
-           {
-            "type": "value",
-            "options": {
-             "Tuyến trễ bất thường": {
-              "color": "red",
-              "index": 0
-             },
-             "Xe trễ nghiêm trọng": {
-              "color": "purple",
-              "index": 1
-             },
-             "Xe đứng yên": {
-              "color": "yellow",
-              "index": 2
-             },
-             "Mất tín hiệu": {
-              "color": "#f2f2f2",
-              "index": 3
-             }
-            }
-           }
-          ]
-         },
-         {
-          "id": "custom.cellOptions",
-          "value": {
-           "type": "color-background"
-          }
-         },
-         {
-          "id": "custom.width",
-          "value": 170
-         }
-        ]
-       },
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Chi tiết"
-        },
-        "properties": [
-         {
-          "id": "custom.width",
-          "value": 380
-         }
-        ]
-       }
-      ]
-     }
-    },
-    {
-     "id": 13,
-     "type": "timeseries",
-     "title": "Cảnh báo mới theo thời gian (15 phút, 24 giờ qua)",
-     "description": "Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại.",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 14,
-      "y": 87,
-      "w": 10,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "time_series",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select time_bucket('15 minutes', started_at) as time, case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as metric, count(*) as value\nfrom alert where $__timeFilter(started_at) group by 1, 2 order by 1"
-      }
-     ],
-     "fieldConfig": {
-      "defaults": {
-       "custom": {
-        "drawStyle": "bars",
-        "fillOpacity": 70,
-        "stacking": {
-         "mode": "normal"
-        },
-        "lineWidth": 0
-       },
-       "decimals": 0
-      },
-      "overrides": [
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Tuyến trễ bất thường"
-        },
-        "properties": [
-         {
-          "id": "color",
-          "value": {
-           "mode": "fixed",
-           "fixedColor": "red"
-          }
-         }
-        ]
-       },
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Xe trễ nghiêm trọng"
-        },
-        "properties": [
-         {
-          "id": "color",
-          "value": {
-           "mode": "fixed",
-           "fixedColor": "purple"
-          }
-         }
-        ]
-       },
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Xe đứng yên"
-        },
-        "properties": [
-         {
-          "id": "color",
-          "value": {
-           "mode": "fixed",
-           "fixedColor": "yellow"
-          }
-         }
-        ]
-       },
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "Mất tín hiệu"
-        },
-        "properties": [
-         {
-          "id": "color",
-          "value": {
-           "mode": "fixed",
-           "fixedColor": "#f2f2f2"
-          }
-         }
-        ]
-       }
-      ]
-     }
-    },
-    {
-     "id": 8,
-     "type": "timeseries",
-     "title": "Độ trễ thực tế trung bình toàn mạng theo thời gian (5 phút, 24 giờ qua)",
-     "description": "",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 0,
-      "y": 96,
-      "w": 12,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "time_series",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       100.0 * avg((delay_sec > 300)::int) as \"% lượt qua trạm trễ\"\nfrom stop_passage where $__timeFilter(passed_ts) group by 1 order by 1"
-      }
-     ],
-     "fieldConfig": {
-      "defaults": {
-       "custom": {
-        "lineWidth": 1,
-        "fillOpacity": 10
-       }
-      },
-      "overrides": [
-       {
-        "matcher": {
-         "id": "byName",
-         "options": "% lượt qua trạm trễ"
-        },
-        "properties": [
-         {
-          "id": "unit",
-          "value": "percent"
-         },
-         {
-          "id": "custom.axisPlacement",
-          "value": "right"
-         }
-        ]
-       }
-      ]
-     }
-    },
-    {
-     "id": 10,
-     "type": "stat",
-     "title": "Lượt qua trạm trễ trên 5 phút (thực tế, 1 giờ qua)",
-     "description": "Tỷ lệ lượt xe qua trạm trễ trên 5 phút so với lịch, trong 1 giờ qua (thời điểm qua trạm lấy từ vị trí xe).",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "gridPos": {
-      "x": 0,
-      "y": 105,
-      "w": 6,
-      "h": 9
-     },
-     "targets": [
-      {
-       "refId": "A",
-       "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-       },
-       "format": "table",
-       "rawQuery": true,
-       "editorMode": "code",
-       "rawSql": "select 100.0 * avg((delay_sec > 300)::int) as \"Tỷ lệ\" from stop_passage\nwhere passed_ts > now() - interval '1 hour' and scheduled_ts > now() - interval '6 hours'"
-      }
-     ],
-     "fieldConfig": {
-      "defaults": {
-       "unit": "percent",
-       "color": {
-        "mode": "fixed",
-        "fixedColor": "red"
-       }
-      },
-      "overrides": []
-     },
-     "options": {
-      "reduceOptions": {
-       "calcs": [
-        "lastNotNull"
-       ],
-       "fields": "",
-       "values": false
-      },
-      "colorMode": "value",
-      "graphMode": "none",
-      "textMode": "value",
-      "justifyMode": "center"
-     }
-    }
-   ]
   }
  ],
  "annotations": {
