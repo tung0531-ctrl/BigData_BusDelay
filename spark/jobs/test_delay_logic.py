@@ -123,5 +123,15 @@ assert first[2].scheduled_ts == b(8, 5) and all(r.trip_id == "P1" for r in ps), 
 print("stop_passages: OK", {k: v.delay_sec for k, v in sorted(first.items())})
 
 assert L.service_dates(datetime(2026, 12, 11, 3, 0, tzinfo=timezone.utc)) == ["20261209", "20261210", "20261211"]
+# parse_raw: dòng file bộ thu -> cùng kết quả như bản tin forwarder gửi Kafka (luồng tính bù dùng)
+line = ('{"fetched_at":1797224210.943,"feed_ts":1797224208,"entity":{"id":"y3111","vehicle":{"position":'
+        '{"latitude":42.39,"longitude":-71.03,"bearing":234},"timestamp":1797224206,"trip":{"trip_id":"T1","route_id":"116",'
+        '"direction_id":1,"start_date":"20261213"},"vehicle":{"id":"y3111"},"current_status":"IN_TRANSIT_TO",'
+        '"current_stop_sequence":23}}}')
+pr = L.positions(L.parse_raw(spark.createDataFrame([(line,), ("không phải json",)], "value string"), "vehicle")).collect()
+assert len(pr) == 1 and pr[0].vehicle_id == "y3111" and pr[0].trip_id == "T1" and pr[0].current_stop_sequence == 23, pr
+assert pr[0].ts == datetime.fromtimestamp(1797224206, timezone.utc).replace(tzinfo=None) and pr[0].start_date == "20261213", pr
+print("parse_raw: OK")
+
 print("ALL TESTS PASSED")
 spark.stop()

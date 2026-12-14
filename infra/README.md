@@ -241,11 +241,14 @@ Hướng dẫn đầy đủ (RAM, điều kiện trước/sau khi bật) nằm t
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "D:\Document_from_C\2026.1\BigData\BigData_BusDelay\infra\bus.ps1" status
-# các lệnh khác thay "status" bằng: collector on|off, stream on|off, batch on|off [-Force], grafana on|off, off
+# các lệnh khác thay "status" bằng: collector on|off, stream on|off [-Force], catchup, batch on|off [-Force], grafana on|off, off
 ```
 
 - `stream` (Kafka, Connect, forwarder, Spark Streaming) và `batch` (Airflow) không bật cùng lúc; kho dữ liệu (MinIO, TimescaleDB) tự bật khi có luồng. Tắt luồng cuối cùng thì WSL2 tắt hẳn.
 - `batch off` từ chối nếu còn job Spark batch chạy dở (`-Force` để ép).
+- **Luồng tính bù** (`catchup`, quyết định 14/12): xử lý phần dữ liệu bộ thu đã ghi trên ổ D trong lúc stream tắt, để phát lại có đủ độ trễ và cảnh báo. Bước 1: `gtfs_load.py sync` nạp các ZIP lịch bộ thu đã giữ (`D:\bus_data\gtfs`, bộ thu lưu mỗi khi MBTA ra bản mới, ~36 MB/bản) mà MinIO chưa có, rồi hỏi MBTA có bản mới không (mất mạng thì cảnh báo vàng và dùng bản đã có). Bước 2: `catchup.py` lấy phần file forwarder chưa gửi Kafka (theo `offsets.json` của forwarder), chia mỗi phần 3 giờ, tính như stream (vị trí, lượt qua trạm + độ trễ thực tế, dự đoán, độ trễ theo tuyến) bằng lịch của đúng những ngày đó, rồi đánh giá cảnh báo theo từng phút; xong mỗi phần thì lưu vị trí, nên dừng giữa chừng thì lần sau làm tiếp. In tiến độ và thời gian còn lại. Chạy xong tự tắt (RAM thêm ~3–4 GB lúc chạy).
+- **`stream on` tự chạy tính bù trước** khi mở stream; lỗi thì không mở (`-Force` để vẫn mở). Không có gì để bù thì chỉ mất thời gian kiểm tra lịch (~45 giây). `catchup` từ chối khi stream đang bật (không có gì để bù).
+- Đo (15/12): 14 giờ dữ liệu (104 MB nén) tính bù 4 phút 18 giây (~18 giây mỗi giờ dữ liệu, trong đó cảnh báo ~11 giây/giờ); một ngày ~7–8 phút; 3 tuần ~2,5–3 giờ. Cảnh báo do tính bù so với stream chạy trực tiếp cùng khoảng: 3/14/13/42 (tuyến bất thường/mất kết nối/đứng yên/trễ bất thường) so với 4/15/15/39.
 - Trước khi tắt hẳn, mọi thành phần được đưa về 0, nên lần bật sau k3s không khởi động lại thứ không cần (bật Grafana từ trạng thái tắt: 99 → 36 giây). Sau mỗi lần đổi, script xoá bộ nhớ đệm trong WSL2 để Windows lấy lại RAM.
 - RAM Windows cấp cho WSL2 (đo 14/12): chỉ Grafana ~3,0–3,3 GB; batch + Grafana ~4,2 GB (khi job Spark chạy ~8–10 GB); stream + Grafana ~7–8 GB; bộ thu dữ liệu ~50 MB.
 

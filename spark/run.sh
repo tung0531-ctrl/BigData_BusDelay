@@ -3,11 +3,12 @@
 # Dùng (trong pod driver): sh /apps/run.sh /apps/<file>.py [tham số...]
 # Biến môi trường: POD_IP, POD_NAME (downward API), SPARK_IMAGE, SPARK_EXECUTORS (mặc định 1),
 # SPARK_DRIVER_MEMORY (heap của driver, mặc định 1g; giới hạn RAM của pod phải lớn hơn ~1 GiB), MinIO/PostgreSQL từ Secret,
-# SPARK_EXTRA_CONF (thêm --conf tùy ý, ví dụ khi gỡ lỗi).
+# SPARK_EXTRA_CONF (thêm --conf tùy ý, ví dụ khi gỡ lỗi), SPARK_MASTER (vd local[2]: chạy hết trong pod driver,
+# dùng khi job đọc file gắn vào pod mà executor không thấy, như luồng tính bù).
 set -e
 APP=$1; shift
 exec /opt/spark/bin/spark-submit \
-  --master k8s://https://kubernetes.default.svc:443 --deploy-mode client \
+  --master "${SPARK_MASTER:-k8s://https://kubernetes.default.svc:443}" --deploy-mode client \
   --name "$(basename "$APP" .py | tr _ -)" \
   --driver-memory "${SPARK_DRIVER_MEMORY:-1g}" \
   --conf spark.kubernetes.namespace=busdelay \

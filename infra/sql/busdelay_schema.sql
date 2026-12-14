@@ -162,7 +162,9 @@ CREATE TABLE IF NOT EXISTS alert_candidate (
 --   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua) và còn hơn
 --                   2 trạm tới bến cuối: xe hay ngừng gửi vị trí ở 1–2 trạm cuối khi kết thúc chuyến (quyết định 14/12).
 --   "Giữa hành trình" = không ở bến đầu (trạm 1), chưa tới bến cuối (trip_last_stop), chuyến đang có dự đoán.
-CREATE OR REPLACE FUNCTION refresh_alerts() RETURNS integer LANGUAGE plpgsql AS $fn$
+-- p_at: đánh giá tại thời điểm này (luồng tính bù chạy lại theo từng phút của khoảng đã qua); mặc định = vị trí xe mới nhất.
+DROP FUNCTION IF EXISTS refresh_alerts();
+CREATE OR REPLACE FUNCTION refresh_alerts(p_at timestamptz DEFAULT NULL) RETURNS integer LANGUAGE plpgsql AS $fn$
 DECLARE
   t timestamptz;
   local_ts timestamp;
@@ -170,7 +172,8 @@ DECLARE
   hr int;
   changed int;
 BEGIN
-  SELECT max(ts) INTO t FROM vehicle_position WHERE ts > now() - INTERVAL '2 days';
+  t := p_at;
+  IF t IS NULL THEN SELECT max(ts) INTO t FROM vehicle_position WHERE ts > now() - INTERVAL '2 days'; END IF;
   IF t IS NULL THEN RETURN 0; END IF;
   local_ts := t AT TIME ZONE 'America/New_York';
   hr := extract(hour FROM local_ts);
@@ -261,5 +264,18 @@ BEGIN
   WHERE a.ended_at IS NULL AND a.updated_at <= t - INTERVAL '2 minutes'
     AND NOT EXISTS (SELECT 1 FROM _cur c WHERE c.kind = a.kind AND c.subject = a.subject);
   RETURN changed;
+END
+$fn$;
+
+-- Luồng tính bù: đánh giá cảnh báo lần lượt theo từng mốc (mặc định 1 phút) từ a tới b, như stream đã chạy lúc đó.
+CREATE OR REPLACE FUNCTION refresh_alerts_range(a timestamptz, b timestamptz, step interval DEFAULT INTERVAL '1 minute')
+RETURNS integer LANGUAGE plpgsql AS $fn$
+DECLARE t timestamptz := a; n int := 0;
+BEGIN
+  WHILE t <= b LOOP
+    PERFORM refresh_alerts(t);
+    t := t + step; n := n + 1;
+  END LOOP;
+  RETURN n;
 END
 $fn$;

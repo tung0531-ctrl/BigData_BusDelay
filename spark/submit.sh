@@ -4,9 +4,25 @@
 #   SPARK_EXECUTORS=2 sh spark/submit.sh smoke.py
 #   SPARK_DRIVER_MEMORY=1536m DRIVER_POD_LIMIT=2560Mi sh spark/submit.sh <job nặng>.py
 # Airflow sau này tạo pod driver theo cùng mẫu này.
+# Tuỳ chọn (luồng tính bù): MOUNT_BUSDATA=1 gắn D:\bus_data (chỉ đọc) vào /busdata; MOUNT_STATE=1 gắn ổ forwarder-state
+# vào /state; SPARK_MASTER=local[2] chạy trong pod; FOLLOW=1 hiện ngay các dòng "[tiến độ] / [cảnh báo] / [xong]"
+# của job (không giới hạn thời gian chờ), lỗi thì in cuối log.
 set -e
 APP=$1; shift
 NAME="spark-$(basename "$APP" .py | tr _ -)-$(date +%s)"
+MOUNTS="" VOLS=""
+if [ "${MOUNT_BUSDATA:-0}" = 1 ]; then
+  MOUNTS="$MOUNTS
+        - {name: busdata, mountPath: /busdata, readOnly: true}"
+  VOLS="$VOLS
+      - {name: busdata, hostPath: {path: /mnt/d/bus_data, type: Directory}}"
+fi
+if [ "${MOUNT_STATE:-0}" = 1 ]; then
+  MOUNTS="$MOUNTS
+        - {name: state, mountPath: /state}"
+  VOLS="$VOLS
+      - {name: state, persistentVolumeClaim: {claimName: forwarder-state}}"
+fi
 ARGS=$(printf '"/apps/run.sh","/apps/%s"' "$APP"; for a in "$@"; do printf ',"%s"' "$a"; done)
 kubectl -n busdelay apply -f - >/dev/null <<EOF
 apiVersion: batch/v1
@@ -41,18 +57,32 @@ spec:
         - name: PGPASSWORD
           valueFrom: {secretKeyRef: {name: timescaledb, key: BUSDELAY_DB_PASSWORD}}
         - {name: SPARK_DRIVER_MEMORY, value: "${SPARK_DRIVER_MEMORY:-1g}"}
+        - {name: SPARK_MASTER, value: "${SPARK_MASTER:-}"}
         resources:
           requests: {cpu: 250m, memory: 1Gi}
           limits: {memory: "${DRIVER_POD_LIMIT:-1536Mi}"}   # heap driver + ~0,5–1 GiB cho JVM và Python
         volumeMounts:
         - {name: apps, mountPath: /apps}
-        - {name: ivy, mountPath: /ivy}
+        - {name: ivy, mountPath: /ivy}$MOUNTS
       volumes:
       - name: apps
         configMap: {name: spark-apps}
       - name: ivy
-        persistentVolumeClaim: {claimName: spark-ivy}
+        persistentVolumeClaim: {claimName: spark-ivy}$VOLS
 EOF
+if [ "${FOLLOW:-0}" = 1 ]; then
+  # chờ pod chạy (lần đầu có thể phải tải image), rồi hiện tiến độ ngay khi job in ra
+  kubectl -n busdelay wait --for=jsonpath='{.status.phase}'=Running pod -l job-name="$NAME" --timeout=600s >/dev/null 2>&1 || true
+  kubectl -n busdelay logs -f "job/$NAME" 2>/dev/null | grep --line-buffered -E '^\[(tiến độ|cảnh báo|xong)\]' || true
+  while :; do  # luồng log có thể đứt khi job vẫn chạy: chờ tới khi job kết thúc
+    S=$(kubectl -n busdelay get job "$NAME" -o jsonpath='{.status.succeeded}{.status.failed}')
+    [ -n "$S" ] && break; sleep 5
+  done
+  [ "$(kubectl -n busdelay get job "$NAME" -o jsonpath='{.status.succeeded}')" = "1" ] && exit 0
+  echo "[lỗi] Job $NAME không thành công. Cuối log:"
+  kubectl -n busdelay logs "job/$NAME" | grep -v -E '^[0-9]{2}/[0-9]{2}/[0-9]{2} [0-9:]+ (INFO|WARN) ' | tail -25
+  exit 1
+fi
 echo "Job $NAME đã tạo, chờ chạy xong..."
 for _ in $(seq 1 360); do
   S=$(kubectl -n busdelay get job "$NAME" -o jsonpath='{.status.succeeded}{.status.failed}')

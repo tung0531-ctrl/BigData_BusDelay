@@ -3,13 +3,16 @@
 # Lệnh:
 #   status                    xem luồng nào đang bật, RAM đang dùng
 #   collector on | off        bộ thu dữ liệu MBTA về D:\bus_data (Task Scheduler, chạy trên Windows)
-#   stream on | off           xử lý thời gian thực: Kafka, Kafka Connect, forwarder, Spark Streaming
+#   stream on | off [-Force]  xử lý thời gian thực: Kafka, Kafka Connect, forwarder, Spark Streaming.
+#                             Trước khi mở: tự nạp lịch chạy mới và tính bù dữ liệu đã thu lúc stream tắt (như catchup);
+#                             lỗi thì không mở stream (-Force: vẫn mở)
+#   catchup                   luồng tính bù chạy riêng: nạp lịch chạy mới + tính bù, hiện tiến độ, xong tự tắt
 #   batch on | off [-Force]   Airflow (tự chạy các job Spark batch theo lịch)
 #   grafana on | off          giao diện Grafana http://localhost:3000
 #   off                       tắt hết phần chạy trong WSL2 (trả toàn bộ RAM); bộ thu dữ liệu không bị ảnh hưởng
 # stream và batch không bật cùng lúc (không đủ RAM). Tắt luồng cuối cùng thì tự tắt hẳn WSL2.
 param(
-    [Parameter(Position = 0)][ValidateSet('status', 'collector', 'stream', 'batch', 'grafana', 'off')][string]$What = 'status',
+    [Parameter(Position = 0)][ValidateSet('status', 'collector', 'stream', 'batch', 'grafana', 'catchup', 'off')][string]$What = 'status',
     [Parameter(Position = 1)][ValidateSet('on', 'off', '')][string]$Action = '',
     [switch]$Force,
     [ValidateSet('', 'realtime', 'batch')][string]$Preset = ''   # dùng bởi session.ps1
@@ -55,6 +58,16 @@ function Set-Flows([int]$s, [int]$b, [int]$g) {
     if ($b) { 'Airflow:  http://localhost:8080 (tài khoản admin, mật khẩu AIRFLOW_ADMIN_PASSWORD trong infra\secrets.local.env)' }
 }
 
+# Luồng tính bù (quyết định 14/12): nạp lịch chạy mới rồi tính bù phần dữ liệu bộ thu stream chưa xử lý; in tiến độ.
+function Invoke-Catchup {
+    Start-KeepAlive   # bật WSL2 nếu đang tắt
+    Invoke-Bus 'catchup' | ForEach-Object {
+        $c = if ($_ -like '`[cảnh báo*') { 'Yellow' } elseif ($_ -like '`[lỗi*') { 'Red' } elseif ($_ -like '`[xong*') { 'Green' } else { 'Gray' }
+        Write-Host $_ -ForegroundColor $c
+    }
+    return ($LASTEXITCODE -eq 0)
+}
+
 if ($Preset -eq 'realtime') { return Set-Flows 1 0 1 }
 if ($Preset -eq 'batch') { return Set-Flows 0 1 1 }
 
@@ -81,13 +94,26 @@ switch ($What) {
         return
     }
 }
-if ($Action -eq '') { Fail "Dùng: $What on | off" }
 $cur = if (Test-Wsl) { (Invoke-Bus 'flags') -split ' ' | ForEach-Object { [int]$_ } } else { 0, 0, 0 }
 $s, $b, $g = $cur
+if ($What -eq 'catchup') {
+    if ($s) { Fail 'Stream đang bật: dữ liệu đang được xử lý trực tiếp, không có gì để tính bù.' }
+    $ok = Invoke-Catchup
+    Set-Flows $s $b $g | Out-Null   # đưa kho dữ liệu về đúng trạng thái các luồng (tắt hẳn nếu không còn luồng nào)
+    if (-not $ok) { Fail 'Tính bù chưa xong (xem dòng [lỗi] ở trên). Chạy lại lệnh catchup sẽ làm tiếp từ chỗ đã dừng.' }
+    return 'Tính bù xong.' + $(if ($s + $b + $g -eq 0) { ' Đã tắt hẳn WSL2 vì không còn luồng nào bật.' } else { '' })
+}
+if ($Action -eq '') { Fail "Dùng: $What on | off" }
 $v = [int]($Action -eq 'on')
 switch ($What) {
     'stream' {
         if ($v -and $b) { Fail 'Đang bật batch. Không đủ RAM chạy cùng stream: tắt batch trước (bus.ps1 batch off).' }
+        if ($v -and -not $s) {
+            'Trước khi mở stream: kiểm tra lịch chạy và tính bù dữ liệu đã thu lúc stream tắt...'
+            if (-not (Invoke-Catchup) -and -not $Force) {
+                Fail 'Chưa tính bù xong nên chưa mở stream (để dữ liệu hiển thị đều chính xác). Chạy lại lệnh, hoặc thêm -Force để vẫn mở.'
+            }
+        }
         $s = $v
     }
     'batch' {

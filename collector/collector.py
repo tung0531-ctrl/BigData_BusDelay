@@ -6,6 +6,8 @@ cắt TripUpdates còn 3 trạm kế tiếp, rồi ghi file gzip theo giờ (UTC
 Mỗi dòng: {"fetched_at": epoch, "feed_ts": epoch, "entity": {...bản tin gốc...}}.
 Cứ 5 phút ghi thêm một bản TripUpdates đầy đủ vào raw/trip_updates_full.
 Các file này là bản gốc để phát lại vào Kafka sau này.
+Mỗi khi MBTA phát hành lịch chạy (GTFS Static) mới, giữ một bản ZIP: <root>/gtfs/published=<thời điểm>.zip,
+để luồng tính bù (spark/jobs/catchup.py) dùng đúng lịch của từng ngày đã thu (quyết định 14/12).
 """
 import argparse
 import csv
@@ -15,6 +17,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import shutil
 import sys
 import threading
@@ -57,6 +60,23 @@ def bus_routes_from_gtfs(zip_bytes):
     """Tập route_id có route_type = 3 (xe buýt) trong GTFS Static."""
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z, z.open("routes.txt") as f:
         return {r["route_id"] for r in csv.DictReader(io.TextIOWrapper(f, "utf-8-sig")) if r["route_type"] == "3"}
+
+
+def save_gtfs(root, zip_bytes):
+    """Giữ ZIP lịch chạy theo thời điểm phát hành (feed_info.feed_version), trùng thì bỏ qua. Trả về đường dẫn."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        version = z.read("feed_info.txt").decode("utf-8-sig").splitlines()[1]
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})", version)
+    if not m:
+        raise ValueError("không đọc được thời điểm phát hành: " + version)
+    d = os.path.join(root, "gtfs")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "published={}{}{}T{}{}{}Z.zip".format(*m.groups()))
+    if not os.path.exists(path):
+        with open(path + ".tmp", "wb") as f:
+            f.write(zip_bytes)
+        os.replace(path + ".tmp", path)
+    return path
 
 
 def trim_stops(tu, n=3):
@@ -174,10 +194,16 @@ def refresh_routes(state, routes_file):
     if state["routes"] is not None and os.path.exists(cache_file):  # chỉ dùng ETag cũ khi đã có danh sách tuyến
         with open(cache_file, encoding="utf-8") as f:
             cache = json.load(f)
+    gtfs_dir = os.path.join(os.path.dirname(routes_file), "gtfs")
+    os.makedirs(gtfs_dir, exist_ok=True)
     while True:
         try:
             z = fetch(GTFS_URL, cache, timeout=900)
+            if z is None and not os.listdir(gtfs_dir):  # đã có tuyến nhưng chưa giữ ZIP lịch nào: tải đủ một lần
+                cache = {}
+                z = fetch(GTFS_URL, cache, timeout=900)
             if z is not None:
+                log.info("Đã giữ lịch chạy %s", save_gtfs(os.path.dirname(routes_file), z))
                 state["routes"] = bus_routes_from_gtfs(z)
                 with open(routes_file, "w", encoding="utf-8") as f:
                     json.dump(sorted(state["routes"]), f)

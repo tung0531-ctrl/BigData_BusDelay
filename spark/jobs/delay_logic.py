@@ -32,9 +32,36 @@ EARLY, LATE, SEVERE = -300, 300, 600
 TZ = "America/New_York"
 
 
+# Cột ghi vào TimescaleDB, dùng chung cho job streaming và job tính bù (catchup.py)
+POS_COLS = ["ts", "vehicle_id", "trip_id", "route_id", "direction_id", "lat", "lon", "bearing", "current_status",
+            "stop_id", "current_stop_sequence", "occupancy_status", "fetched_at"]
+DELAY_COLS = ["ts", "trip_id", "route_id", "direction_id", "vehicle_id", "stop_id", "stop_sequence", "scheduled_ts",
+              "predicted_ts", "delay_sec", "delay_level", "fetched_at"]
+PASS_COLS = ["trip_id", "stop_sequence", "scheduled_ts", "stop_id", "route_id", "direction_id", "vehicle_id",
+             "passed_ts", "delay_sec"]
+_PASS_KEY = "trip_id, stop_sequence, scheduled_ts"
+# Trong một lô có thể có nhiều lần quan sát cùng một trạm: lấy lần sớm nhất; đã có trong bảng thì chỉ thay khi sớm hơn
+PASS_SQL = (f"INSERT INTO stop_passage ({', '.join(PASS_COLS)}) SELECT DISTINCT ON ({_PASS_KEY}) {', '.join(PASS_COLS)} "
+            f"FROM stg_stop_passage ORDER BY {_PASS_KEY}, passed_ts ON CONFLICT ({_PASS_KEY}) DO UPDATE SET "
+            "passed_ts = EXCLUDED.passed_ts, delay_sec = EXCLUDED.delay_sec, vehicle_id = EXCLUDED.vehicle_id "
+            "WHERE EXCLUDED.passed_ts < stop_passage.passed_ts")
+ROUTE_COLS = ["bucket", "route_id", "trips", "avg_delay_sec", "max_delay_sec", "late_trips", "severe_trips"]
+
+
 def parse_kafka(df):
     """Bản tin Kafka (JSON kèm schema do forwarder gửi) -> các cột payload."""
     return df.select(F.from_json(F.col("value").cast("string"), PAYLOAD_DDL).alias("m")).select("m.payload.*")
+
+
+def parse_raw(lines, body):
+    """Dòng của file bộ thu ({"fetched_at": giây, "feed_ts": giây, "entity": {...}}; cột `value`) -> các cột giống
+    payload forwarder gửi Kafka (parse_kafka). body: "vehicle" hoặc "trip_update" (chứa timestamp của bản tin).
+    Khai báo entity là chuỗi: Spark giữ nguyên đoạn JSON gốc."""
+    r = lines.select(F.from_json("value", "fetched_at double, feed_ts long, entity string").alias("r")).select("r.*")
+    ts = F.get_json_object("entity", f"$.{body}.timestamp").cast("long")
+    return r.where(F.col("entity").isNotNull()).select(
+        (F.col("fetched_at") * 1000).cast("long").alias("fetched_at"), (F.col("feed_ts") * 1000).alias("feed_ts"),
+        (ts * 1000).alias("event_ts"), F.lit(None).cast("string").alias("entity_key"), "entity")
 
 
 def event_time(raw):

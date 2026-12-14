@@ -4,6 +4,8 @@
 #   sh infra/bus.sh flags     # in trạng thái hiện tại: "<stream> <batch> <grafana>"
 #   sh infra/bus.sh jobs      # số job Spark batch / task Airflow đang chạy
 #   sh infra/bus.sh status
+#   sh infra/bus.sh catchup   # luồng tính bù: nạp lịch chạy mới (gtfs_load.py sync) rồi tính bù dữ liệu bộ thu mà stream
+#                             # chưa xử lý (catchup.py); in tiến độ. Stream phải đang tắt (bus.ps1 kiểm tra).
 # Luồng stream: Kafka, Kafka Connect, forwarder, Spark Streaming. Luồng batch: Airflow (Spark job do Airflow tạo khi chạy).
 # Grafana: giao diện. Kho dữ liệu (MinIO, TimescaleDB) bật khi có ít nhất một luồng.
 # Thứ tự: tắt trước (bên đọc Kafka trước Kafka), bật sau (kho, Kafka, rồi bên đọc).
@@ -23,8 +25,21 @@ case "$1" in
     kubectl -n $NS top pod --no-headers 2>/dev/null | sort -k3 -h || true
     free -m | awk 'NR==2 {print "RAM trong WSL2: dùng " $3 " MB / " $2 " MB"}'
     exit 0 ;;
+  catchup)
+    # kho dữ liệu phải chạy (bật nếu đang tắt; bus.ps1 đưa về đúng trạng thái các luồng sau đó)
+    for res in statefulset/minio statefulset/timescaledb; do
+      kubectl -n $NS scale "$res" --replicas=1 >/dev/null
+      kubectl -n $NS rollout status "$res" --timeout=600s >/dev/null
+    done
+    echo "[tiến độ] Bước 1/2: kiểm tra và nạp lịch chạy (GTFS)"
+    MOUNT_BUSDATA=1 FOLLOW=1 sh spark/submit.sh gtfs_load.py sync || exit 1
+    echo "[tiến độ] Bước 2/2: tính bù dữ liệu bộ thu mà stream chưa xử lý"
+    MOUNT_BUSDATA=1 MOUNT_STATE=1 FOLLOW=1 SPARK_MASTER='local[2]' SPARK_DRIVER_MEMORY=2g DRIVER_POD_LIMIT=4Gi \
+      sh spark/submit.sh catchup.py || exit 1
+    sync; echo 3 > /proc/sys/vm/drop_caches
+    exit 0 ;;
   apply) S=$2 B=$3 G=$4 ;;
-  *) echo "Dùng: sh infra/bus.sh apply <stream> <batch> <grafana> | flags | jobs | status"; exit 1 ;;
+  *) echo "Dùng: sh infra/bus.sh apply <stream> <batch> <grafana> | flags | jobs | status | catchup"; exit 1 ;;
 esac
 
 ANY=$(( S + B + G > 0 ? 1 : 0 ))

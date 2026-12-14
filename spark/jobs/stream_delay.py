@@ -98,19 +98,6 @@ running = L.positions(read("vehicle_positions")).withWatermark("ts", WATERMARK) 
 delays = (L.current_trips(L.trip_delays(read("trip_updates"), stop_times).withWatermark("ts", WATERMARK), running)
           .dropDuplicatesWithinWatermark(["trip_id", "ts"]))
 
-POS_COLS = ["ts", "vehicle_id", "trip_id", "route_id", "direction_id", "lat", "lon", "bearing", "current_status",
-            "stop_id", "current_stop_sequence", "occupancy_status", "fetched_at"]
-DELAY_COLS = ["ts", "trip_id", "route_id", "direction_id", "vehicle_id", "stop_id", "stop_sequence", "scheduled_ts",
-              "predicted_ts", "delay_sec", "delay_level", "fetched_at"]
-PASS_COLS = ["trip_id", "stop_sequence", "scheduled_ts", "stop_id", "route_id", "direction_id", "vehicle_id",
-             "passed_ts", "delay_sec"]
-PASS_KEY = "trip_id, stop_sequence, scheduled_ts"
-# Trong một lô có thể có nhiều lần quan sát cùng một trạm: lấy lần sớm nhất; đã có trong bảng thì chỉ thay khi sớm hơn
-PASS_SQL = (f"INSERT INTO stop_passage ({', '.join(PASS_COLS)}) SELECT DISTINCT ON ({PASS_KEY}) {', '.join(PASS_COLS)} "
-            f"FROM stg_stop_passage ORDER BY {PASS_KEY}, passed_ts ON CONFLICT ({PASS_KEY}) DO UPDATE SET "
-            "passed_ts = EXCLUDED.passed_ts, delay_sec = EXCLUDED.delay_sec, vehicle_id = EXCLUDED.vehicle_id "
-            "WHERE EXCLUDED.passed_ts < stop_passage.passed_ts")
-ROUTE_COLS = ["bucket", "route_id", "trips", "avg_delay_sec", "max_delay_sec", "late_trips", "severe_trips"]
 
 
 def start(df, name, table, cols, key, update=False, mode="append", after=None, sql=None):
@@ -120,9 +107,9 @@ def start(df, name, table, cols, key, update=False, mode="append", after=None, s
 
 
 # Sau mỗi lô vị trí xe: đánh giá lại cảnh báo (mất tín hiệu cần chạy theo nhịp, kể cả khi xe không gửi gì mới)
-start(pos, "positions", "vehicle_position", POS_COLS, ["vehicle_id", "ts"], after=refresh_alerts)
-start(L.stop_passages(L.positions(read("vehicle_positions")), stop_times), "passages", "stop_passage", PASS_COLS, [],
-      sql=PASS_SQL)
-start(delays, "delays", "delay_event", DELAY_COLS, ["trip_id", "ts"])
-start(L.route_minute(delays), "route_minute", "route_delay_1m", ROUTE_COLS, ["route_id", "bucket"], update=True)
+start(pos, "positions", "vehicle_position", L.POS_COLS, ["vehicle_id", "ts"], after=refresh_alerts)
+start(L.stop_passages(L.positions(read("vehicle_positions")), stop_times), "passages", "stop_passage", L.PASS_COLS, [],
+      sql=L.PASS_SQL)
+start(delays, "delays", "delay_event", L.DELAY_COLS, ["trip_id", "ts"])
+start(L.route_minute(delays), "route_minute", "route_delay_1m", L.ROUTE_COLS, ["route_id", "bucket"], update=True)
 spark.streams.awaitAnyTermination()

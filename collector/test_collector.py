@@ -50,6 +50,16 @@ class TestCollector(unittest.TestCase):
             z.writestr("routes.txt", "﻿route_id,route_type\n1,3\nRed,1\n66,3\n")
         self.assertEqual(c.bus_routes_from_gtfs(b.getvalue()), {"1", "66"})
 
+    def test_save_gtfs_names_by_publish_time_once(self):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("feed_info.txt", "\ufefffeed_version\nWinter 2027, 2026-12-10T21:41:25+00:00, version D\n")
+        with tempfile.TemporaryDirectory() as root:
+            p = c.save_gtfs(root, b.getvalue())
+            self.assertEqual(os.path.basename(p), "published=20261210T214125Z.zip")
+            self.assertEqual(c.save_gtfs(root, b.getvalue()), p)
+            self.assertEqual(os.listdir(os.path.join(root, "gtfs")), ["published=20261210T214125Z.zip"])
+
 
 if __name__ == "__main__":
     unittest.main()
