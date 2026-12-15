@@ -83,11 +83,11 @@ WIN = "to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})"
 SINCE = "(case when ${play} = 0 then now() else to_timestamp(${play}) end)"  # đầu cửa sổ cho danh sách tuyến/xe
 NOW = NOW_T.replace("WIN_SQL", WIN)
 FLEET = f"f as materialized (select * from fleet_at({NOW}))"
-XE = "${xe:sqlstring}"  # mã xe đang mở ở khung chi tiết, đã bọc nháy an toàn; rỗng = chưa chọn
+XE = "__XE__"  # mã xe đang mở popup: vehicle_panel.js thay bằng chuỗi đã bọc nháy
 F_XE = f"{WIN}, array['__all'], array[{XE}], array['__all']"
 DAY = f"now(), day_end((select t1 from view_window({WIN})))"  # cả ngày đang xem: bảng theo khung giờ
 F_ALL = f"{WIN}, array['__all'], array['__all'], array['__all']"
-F_SEL = f"{WIN}, array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]"
+F_SEL = f"{WIN}, array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${{ghim:sqlstring}})"
 STATUS = [  # mã trạng thái, nhãn, màu (mã 0–5 tô màu điểm trên bản đồ; 2 cờ hiện bằng biểu tượng ❗)
     ("early", "Sớm", "blue"), ("on_time", "Đúng giờ", "green"), ("late", "Trễ nhẹ", "orange"),
     ("severe", "Trễ nghiêm trọng", "red"), ("abnormal", "Trễ bất thường", "dark-red"), ("stationary", "Đứng yên", "yellow"),
@@ -127,8 +127,7 @@ order by __value = 0 desc, __value desc"""},
         {"name": "speed", "label": "Tốc độ", "type": "custom", "query": "1x : 1,10x : 10,30x : 30,60x : 60",
          "current": {"text": "1x", "value": "1"}},
         # lúc bắt đầu phát: chỉ tính lại khi tải trang hoặc đổi mốc/tốc độ (tên biến trong chú thích để Grafana coi là phụ thuộc)
-        # xe đang mở ở khung "Chi tiết xe" (ẩn; bấm vào xe trên bản đồ thì đổi)
-        {"name": "xe", "type": "textbox", "hide": 2, "query": "", "current": {"text": "", "value": ""}},
+        {"name": "ghim", "type": "textbox", "hide": 2, "query": "", "current": {"text": "", "value": ""}},  # các xe đã ghim, cách nhau dấu phẩy
         {"name": "t_start", "type": "query", "datasource": DS, "refresh": 1, "hide": 2,
          "query": "select extract(epoch from now())::bigint /* $play $speed */", "definition": "lúc bắt đầu phát"},
         multi | {"name": "route", "label": "Tuyến", "refresh": 2, "definition": "tuyến có dữ liệu; ❗ = bất thường",
@@ -145,7 +144,7 @@ where ts > {SINCE} - interval '30 minutes' and pick(array[$route]::text[], route
 order by 1"""},
         {"name": "status", "label": "Trạng thái", "type": "custom", "multi": True, "includeAll": True,
          "allValue": "'__all'", "current": {"text": ["All"], "value": ["$__all"]},
-         "query": ",".join(f"{t} : {k}" for k, t, _ in STATUS)},
+         "query": ",".join(f"{t} : {k}" for k, t, _ in STATUS) + ",Ghim : pinned"},
     ]
 
 
@@ -241,12 +240,12 @@ order by a.sort_key"""
                  fieldConfig={"defaults": {"custom": {"minWidth": 50}}, "overrides": overrides})
 
 
-def flag_layer(name, ref, color, halign):
+def flag_layer(name, ref, color, halign, icon="img/icons/unicons/exclamation-circle.svg", size=12):
     return {"type": "markers", "name": name, "tooltip": True, "filterData": {"id": "byRefId", "options": ref},
             "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
             "config": {"showLegend": False, "style": {
-                "size": {"fixed": 12}, "opacity": 1, "color": {"fixed": color},
-                "symbol": {"mode": "fixed", "fixed": "img/icons/unicons/exclamation-circle.svg"},
+                "size": {"fixed": size}, "opacity": 1, "color": {"fixed": color},
+                "symbol": {"mode": "fixed", "fixed": icon},
                 "symbolAlign": {"horizontal": halign, "vertical": "top"}}}}
 
 
@@ -365,11 +364,13 @@ MIX_SQL = ("select ts as time, "
            + ", ".join(f"coalesce(max(n) filter (where status = '{k}'), 0) as \"{MIX_LABEL[k]}\"" for k, _ in MIX)
            + ",\n       max(n) filter (where status = 'route_abnormal') as \"Số tuyến bất thường\""
            + "\nfrom status_snapshot group by 1 order by 1")
-LEGEND = ('<div style="text-align:center;font-size:15px">' + " &nbsp;·&nbsp; ".join(
-    f'<span style="color:{c}">{m}</span> {t}' for m, c, t in [
-        ("●", "#5794F2", "Sớm"), ("●", "#73BF69", "Đúng giờ"), ("●", "#FF9830", "Trễ nhẹ"),
-        ("●", "#F2495C", "Trễ nghiêm trọng"), ("●", "#F2F2F2", "Mất kết nối"), ("●", "#8E8E8E", "Không rõ"),
-        ("<b style=\"font-size:19px\">!</b>", "#F2495C", "Trễ bất thường"), ("<b style=\"font-size:19px\">!</b>", "#FADE2A", "Đứng yên")]) + "</div>")
+with open(os.path.join(os.path.dirname(__file__), "vehicle_panel.js"), encoding="utf-8") as f:
+    VEHICLE_JS = f.read()
+SQL_VEHICLE = f"""select to_char(w.t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as at, m.*
+from view_window({WIN}) w left join ({MAP_SQL.replace(F_SEL, F_XE).replace(" order by ts", "")}) m on true"""
+for mark, val in (("xe: __SQL_XE__", SQL_VEHICLE), ("ls: __SQL_LS__", f"select * from vehicle_journey({XE}, {WIN})"), ("datasource: __DS__", DS)):
+    assert VEHICLE_JS.count(mark) == 1, mark
+    VEHICLE_JS = VEHICLE_JS.replace(mark, mark.split(": ")[0] + ": " + json.dumps(val, ensure_ascii=False))
 realtime_panels = [
     panel(100, "stat", "Chế độ xem", 0, 0, 6, 4, f"""
 select case when live then live_label() || case when ${{play}} > 0 then ' (đã phát tới hiện tại)' else '' end
@@ -402,17 +403,15 @@ from map_points({F_SEL})""",
           fieldConfig={"defaults": {"color": {"mode": "fixed", "fixedColor": "text"}}, "overrides": [
               {"matcher": {"id": "byName", "options": t}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
               for _, t, c in STATUS]}),
-    # chú giải: Geomap chỉ có chú giải theo ngưỡng số và tiêu đề không tô màu được, nên dùng panel chữ riêng
-    {"id": 107, "type": "text", "title": "", "gridPos": {"x": 0, "y": 4, "w": 24, "h": 2}, "transparent": True,
-     "options": {"mode": "html", "content": LEGEND}},
-    panel(102, "geomap", "Bản đồ xe buýt", 0, 6, 16, 20, "",
-          desc=RT_DESC + " Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. "
+    # chú giải màu; cùng panel này chạy mã popup chi tiết xe và ghim xe (vehicle_panel.js), popup hiện trong khung bản đồ
+    panel(107, "volkovlabs-echarts-panel", "", 0, 4, 24, 2, "select 1 as ok",
+          options={"renderer": "canvas", "map": "none", "editorMode": "code", "editor": {"format": "auto"},
+                   "themeEditor": {"name": "default", "config": "{}"}, "getOption": VEHICLE_JS}) | {"transparent": True},
+    panel(102, "geomap", "Bản đồ xe buýt", 0, 6, 24, 20, "",
+          desc=RT_DESC + " Bấm vào xe để xem chi tiết, lịch sử hành trình và ghim xe. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. "
                          "Dữ liệu vị trí chi tiết giữ 4 tuần.",
           fieldConfig={"defaults": {}, "overrides": [
-              {"matcher": {"id": "byName", "options": "Mã"}, "properties": [{"id": k, "value": v} for k, v in CODE_FIELD.items()]},
-              {"matcher": {"id": "byName", "options": "Xe"}, "properties": [{"id": "links", "value": [
-                  {"title": "Xem chi tiết và lịch sử hành trình", "targetBlank": False,
-                   "url": "/d/busdelay-realtime?${__url.params:exclude:var-xe}&var-xe=${__value.text}"}]}]}]},
+              {"matcher": {"id": "byName", "options": "Mã"}, "properties": [{"id": k, "value": v} for k, v in CODE_FIELD.items()]}]},
           options={"view": {"id": "coords", "lat": 42.34, "lon": -71.08, "zoom": 11, "allLayers": True},
                    "controls": {"showZoom": True, "mouseWheelZoom": True, "showScale": True},
                    "basemap": {"type": "default", "name": "Nền bản đồ"}, "tooltip": {"mode": "details"},
@@ -422,20 +421,12 @@ from map_points({F_SEL})""",
                         "config": {"showLegend": False, "style": {"size": {"fixed": 6}, "opacity": 0.9,
                                                                  "color": {"field": "Mã", "fixed": "green"}}}},
                        flag_layer("Trễ bất thường", "B", "red", "right"),
-                       flag_layer("Đứng yên", "C", "yellow", "left")]})
+                       flag_layer("Đứng yên", "C", "yellow", "left"),
+                       flag_layer("Đã ghim", "D", "#FF66D9", "center", "img/icons/custom/gf-pin-filled.svg", 11)]})
     | {"targets": [target(MAP_SQL), dict(target(FLAG_SQL.replace("{k}", "vehicle_late")), refId="B"),
-                   dict(target(FLAG_SQL.replace("{k}", "stationary")), refId="C")]},
-    panel(109, "volkovlabs-echarts-panel", "Chi tiết xe", 16, 6, 8, 20, "",
-          desc="Bấm vào một xe trên bản đồ để mở. Số liệu đang đọc giữ nguyên khi xe cập nhật vị trí; có số mới thì hiện nút Cập nhật. "
-               "Đóng: nút ✕ hoặc bấm chỗ trống trên bản đồ. Lịch sử hành trình tính từ 0h của ngày đang xem tới giờ đang xem.",
-          options={"renderer": "canvas", "map": "none", "editorMode": "code", "editor": {"format": "auto"},
-                   "themeEditor": {"name": "default", "config": "{}"},
-                   "getOption": open(os.path.join(os.path.dirname(__file__), "vehicle_panel.js"), encoding="utf-8").read()})
-    | {"targets": [
-        target(f"""select {XE} as xe, to_char(w.t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as at, m.*
-from view_window({WIN}) w left join ({MAP_SQL.replace(F_SEL, F_XE).replace(" order by ts", "")} where {XE} <> '') m on true"""),
-        dict(target(f"select * from vehicle_journey({XE}, {WIN})"), refId="B"),
-        dict(target(f"select * from vehicle_events({XE}, {WIN})"), refId="C")]},
+                   dict(target(FLAG_SQL.replace("{k}", "stationary")), refId="C"),
+                   dict(target(f"""select lat as latitude, lon as longitude, vehicle_id as "Xe", route_id as "Tuyến"
+from map_points({F_SEL}) where ${{ghim:sqlstring}} <> '' and 'pin:' || vehicle_id = any(pins(${{ghim:sqlstring}}))"""), refId="D")]},
     row(140, "Data toàn cục (toàn bộ dữ liệu theo thời gian; con lăn để phóng to/thu nhỏ, kéo để dời; vạch vàng = giờ đang xem)", 26),
     zoom_chart(108, "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 7 ngày)", 0, 27, 24, 10, TREND_SQL,
                [{"name": "Trễ TB (phút)", "type": "line", "color": "#5794F2"},

@@ -42,7 +42,7 @@
     }
    },
    {
-    "name": "xe",
+    "name": "ghim",
     "type": "textbox",
     "hide": 2,
     "query": "",
@@ -126,7 +126,7 @@
       "$__all"
      ]
     },
-    "query": "Sớm : early,Đúng giờ : on_time,Trễ nhẹ : late,Trễ nghiêm trọng : severe,Trễ bất thường : abnormal,Đứng yên : stationary,Mất kết nối : lost,Không rõ : unknown"
+    "query": "Sớm : early,Đúng giờ : on_time,Trễ nhẹ : late,Trễ nghiêm trọng : severe,Trễ bất thường : abnormal,Đứng yên : stationary,Mất kết nối : lost,Không rõ : unknown,Ghim : pinned"
    }
   ]
  },
@@ -205,7 +205,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select count(distinct vehicle_id) filter (where status = 'early') as \"Sớm\",\n       count(distinct vehicle_id) filter (where status = 'on_time') as \"Đúng giờ\",\n       count(distinct vehicle_id) filter (where status = 'late') as \"Trễ nhẹ\",\n       count(distinct vehicle_id) filter (where status = 'severe') as \"Trễ nghiêm trọng\",\n       count(distinct vehicle_id) filter (where abnormal) as \"Trễ bất thường\",\n       count(distinct vehicle_id) filter (where stationary) as \"Đứng yên\",\n       count(distinct vehicle_id) filter (where status = 'lost') as \"Mất kết nối\",\n       count(distinct vehicle_id) filter (where status = 'unknown') as \"Không rõ\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+     "rawSql": "select count(distinct vehicle_id) filter (where status = 'early') as \"Sớm\",\n       count(distinct vehicle_id) filter (where status = 'on_time') as \"Đúng giờ\",\n       count(distinct vehicle_id) filter (where status = 'late') as \"Trễ nhẹ\",\n       count(distinct vehicle_id) filter (where status = 'severe') as \"Trễ nghiêm trọng\",\n       count(distinct vehicle_id) filter (where abnormal) as \"Trễ bất thường\",\n       count(distinct vehicle_id) filter (where stationary) as \"Đứng yên\",\n       count(distinct vehicle_id) filter (where status = 'lost') as \"Mất kết nối\",\n       count(distinct vehicle_id) filter (where status = 'unknown') as \"Không rõ\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))"
     }
    ],
    "options": {
@@ -359,25 +359,52 @@
   },
   {
    "id": 107,
-   "type": "text",
+   "type": "volkovlabs-echarts-panel",
    "title": "",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
    "gridPos": {
     "x": 0,
     "y": 4,
     "w": 24,
     "h": 2
    },
-   "transparent": true,
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select 1 as ok"
+    }
+   ],
    "options": {
-    "mode": "html",
-    "content": "<div style=\"text-align:center;font-size:15px\"><span style=\"color:#5794F2\">●</span> Sớm &nbsp;·&nbsp; <span style=\"color:#73BF69\">●</span> Đúng giờ &nbsp;·&nbsp; <span style=\"color:#FF9830\">●</span> Trễ nhẹ &nbsp;·&nbsp; <span style=\"color:#F2495C\">●</span> Trễ nghiêm trọng &nbsp;·&nbsp; <span style=\"color:#F2F2F2\">●</span> Mất kết nối &nbsp;·&nbsp; <span style=\"color:#8E8E8E\">●</span> Không rõ &nbsp;·&nbsp; <span style=\"color:#F2495C\"><b style=\"font-size:19px\">!</b></span> Trễ bất thường &nbsp;·&nbsp; <span style=\"color:#FADE2A\"><b style=\"font-size:19px\">!</b></span> Đứng yên</div>"
-   }
+    "renderer": "canvas",
+    "map": "none",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    },
+    "themeEditor": {
+     "name": "default",
+     "config": "{}"
+    },
+    "getOption": "// Popup chi tiết xe trên bản đồ + ghim xe (15/12). Mã này chạy trong dải chú giải màu (panel Business Charts ngay trên bản đồ).\n// - Trỏ vào xe: bảng nổi của Grafana, thêm dòng nhắc ở cuối. Bấm vào xe: đọc mã xe từ bảng nổi (dòng \"Xe\"), đóng nó, mở popup.\n//   Phụ thuộc cấu trúc bảng nổi của Grafana 13 (TIP bên dưới): nâng cấp Grafana thì thử lại hai thao tác này.\n// - Số liệu popup chỉ lấy khi mở xe hoặc bấm \"Cập nhật\" (load), nên đang đọc không bị đổi. Tự gọi /api/ds/query thay vì dùng query của\n//   panel, vì Grafana không chạy query của panel đang bị cuộn khuất. build_dashboards.py điền __DS__, __SQL_XE__, __SQL_LS__.\n// - Xe ghim: biến ẩn \"ghim\" (mã xe cách nhau bằng dấu phẩy), nhớ trong trình duyệt (localStorage).\nconst { locationService: ls, replaceVariables } = context.grafana;\nconst TIP = '[data-testid=\"data-testid portal-container\"]';\nconst STORE = 'busdelay-ghim';\nconst S = window.__bdXe || (window.__bdXe = { tab: 'xe', snap: null, pins: null });\nconst el = (tag, css, text) => {   // chữ luôn qua textContent, không chèn HTML từ dữ liệu\n  const e = document.createElement(tag);\n  if (css) e.style.cssText = css;\n  if (text !== undefined && text !== null) e.textContent = text;\n  return e;\n};\nconst COLOR = { 'Sớm': '#5794F2', 'Đúng giờ': '#73BF69', 'Trễ nhẹ': '#FF9830', 'Trễ nghiêm trọng': '#F2495C',\n  'Trễ bất thường': '#F2495C', 'Đứng yên': '#FADE2A', 'Mất kết nối': '#F2F2F2', 'Không rõ': '#8E8E8E' };\nconst PIN = '#FF66D9';\nconst colorOf = (s) => { const k = Object.keys(COLOR).find((x) => String(s || '').startsWith(x)); return k ? COLOR[k] : 'inherit'; };\n\n// ---- chú giải màu\nconst root = context.panel.chart.getDom();\nif (!root.querySelector('.bd-legend')) {\n  const g = el('div', 'position:absolute;inset:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 16px;font-size:15px;color:#ccccdc');\n  g.className = 'bd-legend';\n  for (const [mark, color, text] of [['●', COLOR['Sớm'], 'Sớm'], ['●', COLOR['Đúng giờ'], 'Đúng giờ'], ['●', COLOR['Trễ nhẹ'], 'Trễ nhẹ'],\n    ['●', COLOR['Trễ nghiêm trọng'], 'Trễ nghiêm trọng'], ['●', COLOR['Mất kết nối'], 'Mất kết nối'], ['●', COLOR['Không rõ'], 'Không rõ'],\n    ['!', COLOR['Trễ bất thường'], 'Trễ bất thường'], ['!', COLOR['Đứng yên'], 'Đứng yên'], ['📌', PIN, 'Đã ghim']]) {\n    const i = el('span', 'white-space:nowrap');\n    i.appendChild(el('b', 'color:' + color + (mark === '!' ? ';font-size:19px' : ''), mark));\n    i.appendChild(document.createTextNode(' ' + text));\n    g.appendChild(i);\n  }\n  root.appendChild(g);\n}\n\n// ---- xe đã ghim\nconst pinsNow = () => replaceVariables('${ghim}').split(',').filter(Boolean);\nif (S.pins === null) {   // lần đầu mở trang: lấy lại các xe đã ghim từ trình duyệt\n  S.pins = pinsNow();\n  const saved = (localStorage.getItem(STORE) || '').split(',').filter(Boolean);\n  if (!S.pins.length && saved.length) { S.pins = saved; setTimeout(() => ls.partial({ 'var-ghim': saved.join(',') }, true), 0); }\n}\nconst togglePin = (xe) => {\n  S.pins = S.pins.includes(xe) ? S.pins.filter((x) => x !== xe) : [...S.pins, xe];\n  localStorage.setItem(STORE, S.pins.join(','));\n  ls.partial({ 'var-ghim': S.pins.join(',') }, true);\n  render();\n};\n\n// ---- popup, nằm trong khung bản đồ\nconst SQL = { xe: \"select to_char(w.t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as at, m.*\\nfrom view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})) w left join (select lat as latitude, lon as longitude, vehicle_id as \\\"Xe\\\", route_id as \\\"Tuyến\\\",\\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \\\"Thời điểm (Boston)\\\",\\n       delay_min as \\\"Trễ (phút)\\\", status_label(status) as \\\"Trạng thái\\\", note as \\\"So với xe cùng tuyến\\\",\\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \\\"Cờ\\\",\\n       passed_stop as \\\"Trạm vừa qua\\\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \\\"Qua lúc\\\",\\n       next_stop as \\\"Trạm kế tiếp (sắp tới)\\\",\\n       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ\\n       case when status = 'lost' then null\\n            when next_eta is null then 'chưa có dự đoán mới'\\n            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\\n            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('\\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\\n            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('\\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \\\"Dự kiến đến trạm kế tiếp\\\",\\n       status_code(status) as \\\"Mã\\\"\\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array[__XE__], array['__all'])) m on true\", ls: \"select * from vehicle_journey(__XE__, to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))\" };\nconst load = async (xe) => {\n  const quoted = \"'\" + xe.replace(/'/g, \"''\") + \"'\";\n  const queries = Object.entries(SQL).map(([refId, q]) => ({ refId, datasource: {\"type\": \"grafana-postgresql-datasource\", \"uid\": \"timescaledb\"}, format: 'table', rawQuery: true, editorMode: 'code',\n    rawSql: replaceVariables(q).split('__XE__').join(quoted) }));\n  const ticket = S.ticket = (S.ticket || 0) + 1;   // bấm nhanh nhiều xe: chỉ nhận kết quả của lần bấm cuối\n  let snap;\n  try {\n    const res = await fetch('/api/ds/query', { method: 'POST', headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify({ queries, from: 'now-1h', to: 'now' }) });\n    const out = (await res.json()).results || {};\n    const rows = (id) => {\n      const r = out[id];\n      if (!r || r.error) throw new Error((r && r.error) || 'HTTP ' + res.status);\n      const f = r.frames && r.frames[0];\n      if (!f || !f.data.values.length) return [];\n      const names = f.schema.fields.map((x) => x.name);\n      return f.data.values[0].map((_, i) => Object.fromEntries(names.map((n, c) => [n, f.data.values[c][i]])));\n    };\n    const a = rows('xe')[0] || {};\n    snap = { xe, at: a.at, info: a['Xe'] ? a : null, trips: rows('ls') };\n  } catch (e) {\n    snap = { xe, error: String(e.message || e) };\n  }\n  if (ticket === S.ticket && S.snap && S.snap.xe === xe) { S.snap = snap; render(); }\n};\nconst popup = () => {\n  let p = document.querySelector('.bd-xe');\n  if (p) return p;\n  let host = document.querySelector('.ol-viewport');\n  host = host && host.parentElement;\n  while (host && getComputedStyle(host).position !== 'relative') host = host.parentElement;\n  if (!host) return null;   // bản đồ chưa vẽ xong: lần chạy sau\n  p = el('div', 'position:absolute;inset:9%;z-index:10;display:none;flex-direction:column;background:#181b1f;color:#ccccdc;color-scheme:dark;'\n    + 'border:1px solid rgba(204,204,220,.25);border-radius:6px;box-shadow:0 8px 32px rgba(0,0,0,.6);font-size:13px;line-height:1.45;overflow:hidden');\n  p.className = 'bd-xe';\n  host.appendChild(p);\n  return p;\n};\nconst select = (v) => {\n  S.snap = v ? { xe: v, loading: true } : null;\n  render();\n  if (v) load(v);\n};\nconst btn = (text, title, on) => {\n  const b = el('button', 'background:transparent;border:1px solid rgba(204,204,220,.25);border-radius:3px;color:inherit;cursor:pointer;padding:2px 8px;font-size:12px', text);\n  b.title = title; b.type = 'button';\n  b.onclick = on;\n  return b;\n};\n\nconst infoTab = (d) => {\n  const w = el('div', 'height:100%;box-sizing:border-box;overflow:auto;padding:8px 16px');\n  w.className = 'bd-scroll';\n  const on = S.pins.includes(d.xe);\n  const top = el('div', 'display:flex;align-items:center;gap:10px;padding:4px 0 8px');\n  top.appendChild(el('span', 'font-size:15px;font-weight:600', 'Xe ' + d.xe));\n  const pin = btn(on ? '📌 Bỏ ghim' : '📌 Ghim', on ? 'Bỏ đánh dấu xe này' : 'Đánh dấu xe này trên bản đồ; lọc lại bằng Trạng thái = Ghim', () => togglePin(d.xe));\n  if (on) pin.style.borderColor = pin.style.color = PIN;\n  top.appendChild(pin);\n  w.appendChild(top);\n  if (!d.info) {\n    w.appendChild(el('div', 'padding:12px 0', 'Xe không chạy tại giờ đang xem. Hành trình trong ngày vẫn có ở thẻ bên cạnh.'));\n    return w;\n  }\n  for (const k of ['Tuyến', 'Trạng thái', 'Cờ', 'Trễ (phút)', 'Trạm vừa qua', 'Qua lúc', 'Trạm kế tiếp (sắp tới)', 'Dự kiến đến trạm kế tiếp',\n    'So với xe cùng tuyến', 'Thời điểm (Boston)']) {\n    const v = d.info[k];\n    if (v === null || v === undefined || v === '') continue;\n    const r = el('div', 'display:flex;gap:10px;padding:5px 0;border-bottom:1px solid rgba(204,204,220,.08)');\n    r.appendChild(el('div', 'flex:0 0 35%;color:rgba(204,204,220,.65)', k === 'Thời điểm (Boston)' ? 'Vị trí ghi lúc' : k));\n    r.appendChild(el('div', 'flex:1;color:' + (k === 'Trạng thái' || k === 'Cờ' ? colorOf(v) : 'inherit'), v));\n    w.appendChild(r);\n  }\n  return w;\n};\n\nconst historyTab = (d) => {\n  const all = el('div', 'height:100%;display:flex;flex-direction:column');\n  all.appendChild(el('div', 'font-size:15px;font-weight:600;padding:12px 16px 6px', 'Xe ' + d.xe));\n  const w = el('div', 'flex:1;overflow:auto;min-height:0;padding:0 16px 8px');\n  w.className = 'bd-scroll';\n  all.appendChild(w);\n  if (!d.trips.length) {\n    w.appendChild(el('div', '', 'Chưa có lượt qua trạm nào trong ngày, tới giờ đang xem.'));\n    return all;\n  }\n  const t = el('table', 'width:100%;border-collapse:collapse');\n  const head = el('tr');\n  for (const c of ['Tuyến', 'Trạm đã qua', 'Lịch', 'Thực tế', 'Trạng thái']) {\n    head.appendChild(el('th', 'position:sticky;top:0;background:#22252b;text-align:left;padding:4px 6px;font-weight:500', c));\n  }\n  t.appendChild(head);\n  let trip = null;\n  for (const r of d.trips) {\n    if (r.trip_id !== trip) {\n      trip = r.trip_id;\n      const g = el('tr');\n      const c = el('td', 'padding:6px 6px 2px;color:rgba(204,204,220,.65);border-top:1px solid rgba(204,204,220,.2)', r.trip_label);\n      c.colSpan = 5; g.appendChild(c); t.appendChild(g);\n    }\n    const line = el('tr');\n    const td = (x, css) => { const c = el('td', 'padding:3px 6px;vertical-align:top;' + (css || ''), x); line.appendChild(c); return c; };\n    td(r.route_id);\n    const stop = td(r.stop_name);\n    if (r.note) stop.appendChild(el('div', 'color:#FADE2A;font-size:12px', r.note));\n    td(r.lich); td(r.qua);\n    td(r.status || '–', 'color:' + colorOf(r.status));\n    t.appendChild(line);\n  }\n  w.appendChild(t);\n  return all;\n};\n\nconst render = () => {\n  const box = popup();\n  if (!box) return;\n  const at = [...box.querySelectorAll('.bd-scroll')].map((e) => e.scrollTop);\n  box.replaceChildren();\n  const d = S.snap;\n  box.style.display = d && d.xe ? 'flex' : 'none';\n  if (!d || !d.xe) return;\n  const bar = el('div', 'display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(204,204,220,.15)');\n  for (const [k, name] of [['xe', 'Xe buýt'], ['ls', 'Lịch sử hành trình xe']]) {\n    const t = el('button', 'background:transparent;border:0;color:inherit;cursor:pointer;padding:4px 6px;font-size:14px;border-bottom:2px solid '\n      + (S.tab === k ? '#FF9830;font-weight:600' : 'transparent'), name);\n    t.type = 'button';\n    t.onclick = () => { S.tab = k; render(); };\n    bar.appendChild(t);\n  }\n  const x = btn('✕', 'Đóng', () => select(''));\n  x.style.marginLeft = 'auto';\n  bar.appendChild(x);\n  box.appendChild(bar);\n  if (d.loading || d.error) {\n    box.appendChild(el('div', 'margin:auto;padding:16px', d.error ? 'Không lấy được số liệu xe ' + d.xe + ': ' + d.error : 'Đang tải xe ' + d.xe + '…'));\n    return;\n  }\n  const sub = el('div', 'display:flex;align-items:center;gap:8px;padding:5px 16px 0;min-height:24px;font-size:12px;color:rgba(204,204,220,.65)');\n  sub.appendChild(el('span', '', 'Số liệu lúc ' + d.at + ' (giờ Boston)'));\n  const up = btn('Cập nhật', 'Lấy số liệu mới nhất', () => { up.textContent = 'Đang lấy…'; load(d.xe); });\n  up.style.marginLeft = 'auto';\n  sub.appendChild(up);\n  box.appendChild(sub);\n  const body = el('div', 'flex:1;min-height:0');\n  body.appendChild(S.tab === 'xe' ? infoTab(d) : historyTab(d));\n  box.appendChild(body);\n  box.querySelectorAll('.bd-scroll').forEach((e, i) => { e.scrollTop = at[i] || 0; });\n};\n\nif (S.snap && !document.querySelector('.bd-xe')) render();   // Grafana vẽ lại khung bản đồ: dựng lại popup đang mở\n\n// ---- bảng nổi của Grafana trên bản đồ\nconst mapTip = () => {\n  for (const t of document.querySelectorAll(TIP + ' table')) {\n    const th = [...t.querySelectorAll('th')].find((x) => x.textContent === 'Xe');\n    if (th && th.nextElementSibling) return { table: t, xe: th.nextElementSibling.textContent.trim() };\n  }\n  return null;\n};\nconst hint = () => {\n  const m = mapTip();\n  if (!m || m.table.parentElement.querySelector('.bd-hint')) return;\n  const h = el('div', 'text-align:center;font-style:italic;padding:8px 4px 4px;color:rgba(204,204,220,.85)', 'Click vào xe để xem chi tiết');\n  h.className = 'bd-hint';\n  m.table.parentElement.appendChild(h);\n};\n// Bấm vào xe thì Grafana cũng ghim bảng nổi lại (hiện thêm nút Close, chậm hơn cú bấm một chút): đóng nó để không đè lên popup\nconst closeTip = () => {\n  if (Date.now() > (S.closeUntil || 0)) return;\n  const m = mapTip();\n  const dialog = m && m.table.closest('[role=\"dialog\"]');\n  const close = dialog && dialog.querySelector('button[aria-label=\"Close\"]');\n  if (close) close.click();\n};\nconst watch = new MutationObserver(() => { hint(); closeTip(); });\nconst portal = document.querySelector(TIP);\nif (portal) watch.observe(portal, { childList: true, subtree: true });\n\nlet down = null;\nconst onDown = (e) => { down = [e.clientX, e.clientY]; };\nconst onClick = (e) => {\n  if (!e.isTrusted || !e.target.closest || e.target.closest('.bd-xe, ' + TIP)) return;   // closeTip tự bấm nút Close: không tính\n  const open = !!S.snap;\n  if (!e.target.closest('.ol-viewport') || e.target.closest('.ol-control')) { if (open) select(''); return; }   // bấm ra ngoài: đóng\n  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;   // kéo bản đồ\n  const pick = (m) => {\n    S.closeUntil = Date.now() + 3000;\n    for (const ms of [50, 200, 500, 1000, 2000]) setTimeout(closeTip, ms);\n    select(m.xe);\n  };\n  const now = mapTip();   // đang trỏ vào xe thì bảng nổi đã có sẵn; màn hình cảm ứng thì phải chờ\n  if (now) pick(now);\n  else setTimeout(() => { const m = mapTip(); if (m) pick(m); else if (open) select(''); }, 250);\n};\n// Không dùng unsubscribe của plugin: khi panel này bị cuộn khuất, plugin gỡ ra mà không gắn lại, bấm vào xe sẽ không ăn.\n// Mỗi lần chạy lại thì tự thay bộ cũ; ở trang khác không có bản đồ thì các hàm này không làm gì.\nif (S.off) S.off();\ndocument.addEventListener('pointerdown', onDown, true);\ndocument.addEventListener('click', onClick, true);\nS.off = () => {\n  watch.disconnect();\n  document.removeEventListener('pointerdown', onDown, true);\n  document.removeEventListener('click', onClick, true);\n};\nreturn {};\n"
+   },
+   "transparent": true
   },
   {
    "id": 102,
    "type": "geomap",
    "title": "Bản đồ xe buýt",
-   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); số trong ngày tính từ 0h của ngày đang phát tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. Dữ liệu vị trí chi tiết giữ 4 tuần.",
+   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); số trong ngày tính từ 0h của ngày đang phát tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc. Bấm vào xe để xem chi tiết, lịch sử hành trình và ghim xe. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. Dữ liệu vị trí chi tiết giữ 4 tuần.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -385,7 +412,7 @@
    "gridPos": {
     "x": 0,
     "y": 6,
-    "w": 16,
+    "w": 24,
     "h": 20
    },
    "targets": [
@@ -398,7 +425,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\", note as \"So với xe cùng tuyến\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       passed_stop as \"Trạm vừa qua\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \"Qua lúc\",\n       next_stop as \"Trạm kế tiếp (sắp tới)\",\n       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ\n       case when status = 'lost' then null\n            when next_eta is null then 'chưa có dự đoán mới'\n            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \"Dự kiến đến trạm kế tiếp\",\n       status_code(status) as \"Mã\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) order by ts"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\", note as \"So với xe cùng tuyến\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       passed_stop as \"Trạm vừa qua\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \"Qua lúc\",\n       next_stop as \"Trạm kế tiếp (sắp tới)\",\n       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ\n       case when status = 'lost' then null\n            when next_eta is null then 'chưa có dự đoán mới'\n            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \"Dự kiến đến trạm kế tiếp\",\n       status_code(status) as \"Mã\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) order by ts"
     },
     {
      "refId": "B",
@@ -409,7 +436,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\", alert as \"Cảnh báo\",\n       detail as \"Chi tiết\" from map_flags('vehicle_late', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\", alert as \"Cảnh báo\",\n       detail as \"Chi tiết\" from map_flags('vehicle_late', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))"
     },
     {
      "refId": "C",
@@ -420,7 +447,18 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\", alert as \"Cảnh báo\",\n       detail as \"Chi tiết\" from map_flags('stationary', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\", alert as \"Cảnh báo\",\n       detail as \"Chi tiết\" from map_flags('stationary', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))"
+    },
+    {
+     "refId": "D",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) where ${ghim:sqlstring} <> '' and 'pin:' || vehicle_id = any(pins(${ghim:sqlstring}))"
     }
    ],
    "fieldConfig": {
@@ -469,24 +507,6 @@
         "value": {
          "mode": "thresholds"
         }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "Xe"
-      },
-      "properties": [
-       {
-        "id": "links",
-        "value": [
-         {
-          "title": "Xem chi tiết và lịch sử hành trình",
-          "targetBlank": false,
-          "url": "/d/busdelay-realtime?${__url.params:exclude:var-xe}&var-xe=${__value.text}"
-         }
-        ]
        }
       ]
      }
@@ -607,72 +627,42 @@
         }
        }
       }
+     },
+     {
+      "type": "markers",
+      "name": "Đã ghim",
+      "tooltip": true,
+      "filterData": {
+       "id": "byRefId",
+       "options": "D"
+      },
+      "location": {
+       "mode": "coords",
+       "latitude": "latitude",
+       "longitude": "longitude"
+      },
+      "config": {
+       "showLegend": false,
+       "style": {
+        "size": {
+         "fixed": 11
+        },
+        "opacity": 1,
+        "color": {
+         "fixed": "#FF66D9"
+        },
+        "symbol": {
+         "mode": "fixed",
+         "fixed": "img/icons/custom/gf-pin-filled.svg"
+        },
+        "symbolAlign": {
+         "horizontal": "center",
+         "vertical": "top"
+        }
+       }
+      }
      }
     ]
-   }
-  },
-  {
-   "id": 109,
-   "type": "volkovlabs-echarts-panel",
-   "title": "Chi tiết xe",
-   "description": "Bấm vào một xe trên bản đồ để mở. Số liệu đang đọc giữ nguyên khi xe cập nhật vị trí; có số mới thì hiện nút Cập nhật. Đóng: nút ✕ hoặc bấm chỗ trống trên bản đồ. Lịch sử hành trình tính từ 0h của ngày đang xem tới giờ đang xem.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 6,
-    "w": 8,
-    "h": 20
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select ${xe:sqlstring} as xe, to_char(w.t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as at, m.*\nfrom view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})) w left join (select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\", note as \"So với xe cùng tuyến\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       passed_stop as \"Trạm vừa qua\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \"Qua lúc\",\n       next_stop as \"Trạm kế tiếp (sắp tới)\",\n       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ\n       case when status = 'lost' then null\n            when next_eta is null then 'chưa có dự đoán mới'\n            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \"Dự kiến đến trạm kế tiếp\",\n       status_code(status) as \"Mã\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array[${xe:sqlstring}], array['__all']) where ${xe:sqlstring} <> '') m on true"
-    },
-    {
-     "refId": "B",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select * from vehicle_journey(${xe:sqlstring}, to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
-    },
-    {
-     "refId": "C",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select * from vehicle_events(${xe:sqlstring}, to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
-    }
-   ],
-   "options": {
-    "renderer": "canvas",
-    "map": "none",
-    "editorMode": "code",
-    "editor": {
-     "format": "auto"
-    },
-    "themeEditor": {
-     "name": "default",
-     "config": "{}"
-    },
-    "getOption": "// Khung \"Chi tiết xe\" cạnh bản đồ (15/12). Chạy trong panel Business Charts: plugin cho chạy mã mỗi khi có số liệu mới (10 giây).\n// Query: A = xe tại giờ đang xem (luôn 1 dòng, có cột xe, at), B = hành trình trong ngày, C = thay đổi trạng thái.\n// Số liệu đang đọc được giữ nguyên (S.snap) tới khi người dùng bấm \"Cập nhật\" hoặc chọn xe khác; số mới nằm chờ ở S.latest.\nconst ls = context.grafana.locationService;\nconst root = context.panel.chart.getDom();\nconst rows = (ref) => {\n  const f = context.panel.data.series.find((s) => s.refId === ref);\n  if (!f || !f.fields.length) return [];\n  const cols = f.fields.map((x) => [x.name, Array.from(x.values)]);\n  return cols[0][1].map((_, i) => Object.fromEntries(cols.map(([n, v]) => [n, v[i]])));\n};\nconst el = (tag, css, text) => {   // chữ luôn qua textContent, không chèn HTML từ dữ liệu\n  const e = document.createElement(tag);\n  if (css) e.style.cssText = css;\n  if (text !== undefined && text !== null) e.textContent = text;\n  return e;\n};\nconst COLOR = { 'Sớm': '#5794F2', 'Đúng giờ': '#73BF69', 'Trễ nhẹ': '#FF9830', 'Trễ nghiêm trọng': '#F2495C',\n  'Trễ bất thường': '#F2495C', 'Đứng yên': '#FADE2A', 'Mất kết nối': '#F2F2F2', 'Không rõ': '#8E8E8E' };\nconst colorOf = (s) => { const k = Object.keys(COLOR).find((x) => String(s || '').startsWith(x)); return k ? COLOR[k] : 'inherit'; };\n\nlet box = root.querySelector('.bd-xe');\nif (!box) {\n  box = el('div', 'position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;background:#181b1f;color:#ccccdc;color-scheme:dark;font-size:13px;line-height:1.45');\n  box.className = 'bd-xe';\n  root.appendChild(box);\n}\nconst S = box._s || (box._s = { tab: 'xe', snap: null, latest: null });\nconst a = rows('A')[0] || {};\nS.latest = { xe: a.xe || '', at: a.at, info: a['Xe'] ? a : null, trips: rows('B'), events: rows('C') };\nconst changed = !S.snap || S.snap.xe !== S.latest.xe;\nif (changed) S.snap = S.latest;\n\nconst select = (v) => ls.partial({ 'var-xe': v }, true);\nconst btn = (text, title, on) => {\n  const b = el('button', 'background:transparent;border:1px solid rgba(204,204,220,.25);border-radius:3px;color:inherit;cursor:pointer;padding:2px 8px;font-size:12px', text);\n  b.title = title; b.type = 'button';\n  b.onclick = on;\n  return b;\n};\n\nconst infoTab = (d) => {\n  const w = el('div', 'height:100%;box-sizing:border-box;overflow:auto;padding:8px 12px');\n  w.className = 'bd-scroll';\n  if (!d.info) {\n    w.appendChild(el('div', 'padding:12px 0', 'Xe không chạy tại giờ đang xem. Hành trình trong ngày vẫn có ở thẻ bên cạnh.'));\n    return w;\n  }\n  for (const k of ['Tuyến', 'Trạng thái', 'Cờ', 'Trễ (phút)', 'Trạm vừa qua', 'Qua lúc', 'Trạm kế tiếp (sắp tới)', 'Dự kiến đến trạm kế tiếp',\n    'So với xe cùng tuyến', 'Thời điểm (Boston)']) {\n    const v = d.info[k];\n    if (v === null || v === undefined || v === '') continue;\n    const r = el('div', 'display:flex;gap:10px;padding:5px 0;border-bottom:1px solid rgba(204,204,220,.08)');\n    r.appendChild(el('div', 'flex:0 0 40%;color:rgba(204,204,220,.65)', k === 'Thời điểm (Boston)' ? 'Vị trí ghi lúc' : k));\n    r.appendChild(el('div', 'flex:1;color:' + (k === 'Trạng thái' || k === 'Cờ' ? colorOf(v) : 'inherit'), v));\n    w.appendChild(r);\n  }\n  return w;\n};\n\n// hai vùng cuộn riêng: hành trình có thể vài trăm dòng, phần thay đổi trạng thái vẫn luôn thấy ở đáy khung\nconst historyTab = (d) => {\n  const all = el('div', 'height:100%;display:flex;flex-direction:column');\n  all.appendChild(el('div', 'font-size:15px;font-weight:600;padding:8px 12px 6px', 'Xe ' + d.xe));\n  let w = el('div', 'flex:1 1 62%;overflow:auto;min-height:0;padding:0 12px');\n  w.className = 'bd-scroll';\n  all.appendChild(w);\n  if (!d.trips.length) w.appendChild(el('div', '', 'Chưa có lượt qua trạm nào trong ngày, tới giờ đang xem.'));\n  else {\n    const t = el('table', 'width:100%;border-collapse:collapse');\n    const head = el('tr');\n    for (const c of ['Tuyến', 'Trạm đã qua', 'Lịch', 'Thực tế', 'Trễ']) {\n      head.appendChild(el('th', 'position:sticky;top:0;background:#22252b;text-align:left;padding:4px 6px;font-weight:500', c));\n    }\n    t.appendChild(head);\n    let trip = null;\n    for (const r of d.trips) {\n      if (r.trip_id !== trip) {\n        trip = r.trip_id;\n        const g = el('tr');\n        const c = el('td', 'padding:6px 6px 2px;color:rgba(204,204,220,.65);border-top:1px solid rgba(204,204,220,.2)', r.trip_label);\n        c.colSpan = 5; g.appendChild(c); t.appendChild(g);\n      }\n      const line = el('tr');\n      const td = (x, css) => { const c = el('td', 'padding:3px 6px;vertical-align:top;' + (css || ''), x); line.appendChild(c); return c; };\n      td(r.route_id);\n      const stop = td(r.stop_name);\n      if (r.note) stop.appendChild(el('div', 'color:#FADE2A;font-size:12px', r.note));\n      td(r.lich); td(r.qua);\n      td(r.delay_min === null ? '–' : r.delay_min, 'color:' + colorOf(r.status));\n      t.appendChild(line);\n    }\n    w.appendChild(t);\n  }\n  all.appendChild(el('div', 'font-weight:600;padding:8px 12px 4px;border-top:1px solid rgba(204,204,220,.25)', 'Thay đổi trạng thái'));\n  w = el('div', 'flex:1 1 38%;overflow:auto;min-height:0;padding:0 12px 8px');\n  w.className = 'bd-scroll';\n  all.appendChild(w);\n  if (!d.events.length) w.appendChild(el('div', '', 'Chưa có.'));\n  for (const e of d.events) {\n    const r = el('div', 'display:flex;gap:10px;padding:4px 0;border-bottom:1px solid rgba(204,204,220,.08)');\n    r.appendChild(el('div', 'flex:0 0 92px;color:rgba(204,204,220,.65)', e.luc));\n    const m = el('div', 'flex:1');\n    m.appendChild(el('div', 'color:' + colorOf(e.trang_thai), e.trang_thai));\n    if (e.chi_tiet) m.appendChild(el('div', 'font-size:12px;color:rgba(204,204,220,.75)', e.chi_tiet));\n    r.appendChild(m); w.appendChild(r);\n  }\n  return all;\n};\n\nconst render = () => {\n  box.replaceChildren();\n  const d = S.snap;\n  if (!d.xe) {\n    box.appendChild(el('div', 'margin:auto;padding:20px;text-align:center;color:rgba(204,204,220,.65)',\n      'Bấm vào một xe trên bản đồ để xem chi tiết và lịch sử hành trình.'));\n    return;\n  }\n  const bar = el('div', 'display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid rgba(204,204,220,.15)');\n  for (const [k, name] of [['xe', 'Xe buýt'], ['ls', 'Lịch sử hành trình xe']]) {\n    const t = el('button', 'background:transparent;border:0;color:inherit;cursor:pointer;padding:4px 6px;font-size:13px;border-bottom:2px solid '\n      + (S.tab === k ? '#FF9830;font-weight:600' : 'transparent'), name);\n    t.type = 'button';\n    t.onclick = () => { S.tab = k; render(); };\n    bar.appendChild(t);\n  }\n  const x = btn('✕', 'Đóng', () => select(''));\n  x.style.marginLeft = 'auto';\n  bar.appendChild(x);\n  box.appendChild(bar);\n  const sub = el('div', 'display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:12px;color:rgba(204,204,220,.65)');\n  sub.appendChild(el('span', '', 'Xe ' + d.xe + ' · số liệu lúc ' + d.at));\n  const up = btn('Cập nhật', 'Lấy số liệu mới nhất', () => {\n    const at = [...box.querySelectorAll('.bd-scroll')].map((e) => e.scrollTop);\n    S.snap = S.latest; render();\n    box.querySelectorAll('.bd-scroll').forEach((e, i) => { e.scrollTop = at[i] || 0; });\n  });\n  up.className = 'bd-up';\n  up.style.marginLeft = 'auto';\n  up.style.visibility = S.latest.at !== S.snap.at ? 'visible' : 'hidden';   // chỉ hiện khi có số mới\n  sub.appendChild(up);\n  box.appendChild(sub);\n  const body = el('div', 'flex:1;min-height:0');\n  body.appendChild(S.tab === 'xe' ? infoTab(d) : historyTab(d));\n  box.appendChild(body);\n};\nif (changed || !box.firstChild) render();\nconst up = box.querySelector('.bd-up');\nif (up) up.style.visibility = S.latest.at !== S.snap.at ? 'visible' : 'hidden';\n\n// Bấm thẳng vào xe trên bản đồ là mở khung; bấm chỗ trống trên bản đồ là đóng. Đọc mã xe từ liên kết var-xe trong bảng nổi của\n// Grafana; nếu Grafana đổi cách hiện bảng nổi thì vẫn mở được bằng cách bấm chính liên kết đó.\nlet down = null;\nconst onDown = (e) => { down = [e.clientX, e.clientY]; };\nconst onClick = (e) => {\n  const map = e.target.closest && e.target.closest('.ol-viewport');\n  if (!map || e.target.closest('.ol-control') || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;\n  setTimeout(() => {\n    const link = document.querySelector('a[href*=\"var-xe=\"]');\n    const v = link ? new URL(link.href, location.href).searchParams.getAll('var-xe').pop() : '';\n    if (v !== (new URLSearchParams(location.search).get('var-xe') || '')) select(v);\n  }, 300);\n};\ndocument.addEventListener('pointerdown', onDown, true);\ndocument.addEventListener('click', onClick, true);\nreturn { version: 2, option: {}, notMerge: true, unsubscribe: () => {\n  document.removeEventListener('pointerdown', onDown, true);\n  document.removeEventListener('click', onClick, true);\n} };\n"
    }
   },
   {
@@ -885,7 +875,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\ng as (select vehicle_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, string_agg(distinct route_id, ', ') as routes from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by 1)\nselect vehicle_id as \"Xe\", coalesce(n.route_id, g.routes) as \"Tuyến\", phut(n.delay_sec) as \"Độ trễ lúc này (phút)\",\n       n.passed_stop as \"Trạm vừa qua\",\n       to_char((n.passed_ts - make_interval(secs => n.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(n.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\", g.cnt as \"Bản ghi trong ngày\"\nfrom n full join g using (vehicle_id) order by n.delay_sec desc nulls last, g.tb desc nulls last"
+     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\ng as (select vehicle_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, string_agg(distinct route_id, ', ') as routes from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) group by 1)\nselect vehicle_id as \"Xe\", coalesce(n.route_id, g.routes) as \"Tuyến\", phut(n.delay_sec) as \"Độ trễ lúc này (phút)\",\n       n.passed_stop as \"Trạm vừa qua\",\n       to_char((n.passed_ts - make_interval(secs => n.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(n.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\", g.cnt as \"Bản ghi trong ngày\"\nfrom n full join g using (vehicle_id) order by n.delay_sec desc nulls last, g.tb desc nulls last"
     }
    ],
    "options": {
@@ -977,7 +967,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\nc as (select route_id, avg(delay_sec) as av, count(delay_sec) as co_do, count(*) as chay from n group by 1),\ng as (select route_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, count(distinct vehicle_id) as xe from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by 1)\nselect route_id as \"Tuyến\", phut(c.av) as \"TB các xe lúc này (phút)\", coalesce(c.co_do, 0) as \"Xe có số đo\",\n       coalesce(c.chay, 0) as \"Xe đang chạy\", g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\",\n       g.xe as \"Số xe trong ngày\"\nfrom c full join g using (route_id) order by c.av desc nulls last, g.tb desc nulls last"
+     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\nc as (select route_id, avg(delay_sec) as av, count(delay_sec) as co_do, count(*) as chay from n group by 1),\ng as (select route_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, count(distinct vehicle_id) as xe from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) group by 1)\nselect route_id as \"Tuyến\", phut(c.av) as \"TB các xe lúc này (phút)\", coalesce(c.co_do, 0) as \"Xe có số đo\",\n       coalesce(c.chay, 0) as \"Xe đang chạy\", g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\",\n       g.xe as \"Số xe trong ngày\"\nfrom c full join g using (route_id) order by c.av desc nulls last, g.tb desc nulls last"
     }
    ],
    "options": {
@@ -1069,7 +1059,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", phut(avg(delay_sec)) as \"TB (phút)\", phut(min(delay_sec)) as \"Min (phút)\",\n       phut(max(delay_sec)) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by local_hour order by local_hour"
+     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", phut(avg(delay_sec)) as \"TB (phút)\", phut(min(delay_sec)) as \"Min (phút)\",\n       phut(max(delay_sec)) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) group by local_hour order by local_hour"
     }
    ],
    "options": {
@@ -1161,7 +1151,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]))\nselect case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ bất thường' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Xe mất kết nối' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'DD/MM HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from (select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))) - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))) a\nwhere a.vehicle_id in (select vehicle_id from mp) or a.kind = 'route_abnormal' and a.route_id in (select route_id from mp)\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
+     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})))\nselect case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ bất thường' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Xe mất kết nối' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'DD/MM HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from (select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))) - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))) a\nwhere a.vehicle_id in (select vehicle_id from mp) or a.kind = 'route_abnormal' and a.route_id in (select route_id from mp)\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
     }
    ],
    "options": {
@@ -1254,7 +1244,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with f as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))), o as materialized (select * from open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))) where kind = 'vehicle_late'),\nmp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nrt as (select distinct route_id from mp where abnormal or not (pick(array[$route]::text[], '__none')\n         and pick(array[$vehicle]::text[], '__none') and pick(array[$status]::text[], '__none')))\nselect f.route_id as \"Tuyến\", f.vehicle_id as \"Xe\", case when f.vehicle_id in (select vehicle_id from mp) then 'Có' else 'Chỉ để so' end as \"Trong bộ lọc\",\n       phut(f.delay_sec) as \"Trễ (phút)\",\n       coalesce(s.stop_name, f.stop_id) as \"Trạm vừa qua\", to_char(f.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       case when f.delay_sec is null then 'Không: chưa qua trạm nào' else 'Có' end as \"Tính vào TB tuyến\",\n       case f.ref_kind when 'others' then 'TB ' || f.n_other || ' xe khác cùng tuyến' when 'usual'\n            then 'Thường lệ các năm (chỉ ' || f.n_other || ' xe khác)' end as \"So với\",\n       phut(f.ref_sec) as \"Mức so sánh (phút)\", phut(f.delay_sec) - phut(f.ref_sec) as \"Chênh (phút)\",\n       case when f.vehicle_id in (select subject from o) then 'Trễ bất thường'\n            when f.is_late then 'Đủ điều kiện, chờ đủ 3 phút'\n            when f.delay_sec is null then 'Chưa có số đo'\n            when f.ref_kind is null then 'Không có gì để so'\n            when f.delay_sec <= 600 then 'Không: trễ chưa quá 10 phút'\n            else 'Không: chênh chưa tới 15 phút' end as \"Kết luận\"\nfrom f join rt using (route_id) left join gtfs_stop s using (stop_id)\norder by lpad(regexp_replace(f.route_id, '\\D', '', 'g'), 4, '0'), f.route_id, f.delay_sec desc nulls last"
+     "rawSql": "with f as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))), o as materialized (select * from open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))) where kind = 'vehicle_late'),\nmp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))),\nrt as (select distinct route_id from mp where abnormal or not (pick(array[$route]::text[], '__none')\n         and pick(array[$vehicle]::text[], '__none') and pick(array[$status]::text[], '__none')))\nselect f.route_id as \"Tuyến\", f.vehicle_id as \"Xe\", case when f.vehicle_id in (select vehicle_id from mp) then 'Có' else 'Chỉ để so' end as \"Trong bộ lọc\",\n       phut(f.delay_sec) as \"Trễ (phút)\",\n       coalesce(s.stop_name, f.stop_id) as \"Trạm vừa qua\", to_char(f.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       case when f.delay_sec is null then 'Không: chưa qua trạm nào' else 'Có' end as \"Tính vào TB tuyến\",\n       case f.ref_kind when 'others' then 'TB ' || f.n_other || ' xe khác cùng tuyến' when 'usual'\n            then 'Thường lệ các năm (chỉ ' || f.n_other || ' xe khác)' end as \"So với\",\n       phut(f.ref_sec) as \"Mức so sánh (phút)\", phut(f.delay_sec) - phut(f.ref_sec) as \"Chênh (phút)\",\n       case when f.vehicle_id in (select subject from o) then 'Trễ bất thường'\n            when f.is_late then 'Đủ điều kiện, chờ đủ 3 phút'\n            when f.delay_sec is null then 'Chưa có số đo'\n            when f.ref_kind is null then 'Không có gì để so'\n            when f.delay_sec <= 600 then 'Không: trễ chưa quá 10 phút'\n            else 'Không: chênh chưa tới 15 phút' end as \"Kết luận\"\nfrom f join rt using (route_id) left join gtfs_stop s using (stop_id)\norder by lpad(regexp_replace(f.route_id, '\\D', '', 'g'), 4, '0'), f.route_id, f.delay_sec desc nulls last"
     }
    ],
    "options": {
@@ -1364,7 +1354,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select 'Tất cả' as \"Nhóm\", records as \"Bản ghi\", now_min as \"TB hiện tại\", last_year_min as \"TB năm ngoái\",\n       all_years_min as \"TB các năm\", cmp_style(now_min, all_years_min) as \"_s_now\",\n       cmp_style(last_year_min, all_years_min) as \"_s_ly\"\nfrom compare_delay('total', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all'])\nunion all\nselect 'Đang lọc', records, now_min, last_year_min, all_years_min, cmp_style(now_min, all_years_min),\n       cmp_style(last_year_min, all_years_min)\nfrom compare_delay('total', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])"
+     "rawSql": "select 'Tất cả' as \"Nhóm\", records as \"Bản ghi\", now_min as \"TB hiện tại\", last_year_min as \"TB năm ngoái\",\n       all_years_min as \"TB các năm\", cmp_style(now_min, all_years_min) as \"_s_now\",\n       cmp_style(last_year_min, all_years_min) as \"_s_ly\"\nfrom compare_delay('total', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all'])\nunion all\nselect 'Đang lọc', records, now_min, last_year_min, all_years_min, cmp_style(now_min, all_years_min),\n       cmp_style(last_year_min, all_years_min)\nfrom compare_delay('total', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring}))"
     }
    ],
    "options": {
@@ -1441,7 +1431,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select a.key as \"Tuyến\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", cmp_style(a.now_min, a.all_years_min) as \"_s_now\",\n       cmp_style(f.now_min, a.all_years_min) as \"_s_flt\", cmp_style(a.last_year_min, a.all_years_min) as \"_s_ly\"\nfrom compare_delay('route', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all']) a left join compare_delay('route', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) f using (key)\norder by a.sort_key"
+     "rawSql": "select a.key as \"Tuyến\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", cmp_style(a.now_min, a.all_years_min) as \"_s_now\",\n       cmp_style(f.now_min, a.all_years_min) as \"_s_flt\", cmp_style(a.last_year_min, a.all_years_min) as \"_s_ly\"\nfrom compare_delay('route', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all']) a left join compare_delay('route', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) f using (key)\norder by a.sort_key"
     }
    ],
    "options": {
@@ -1530,7 +1520,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select a.key as \"Khung giờ\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", cmp_style(a.now_min, a.all_years_min) as \"_s_now\",\n       cmp_style(f.now_min, a.all_years_min) as \"_s_flt\", cmp_style(a.last_year_min, a.all_years_min) as \"_s_ly\"\nfrom compare_delay('hour', now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array['__all'], array['__all'], array['__all']) a left join compare_delay('hour', now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) f using (key)\norder by a.sort_key"
+     "rawSql": "select a.key as \"Khung giờ\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", cmp_style(a.now_min, a.all_years_min) as \"_s_now\",\n       cmp_style(f.now_min, a.all_years_min) as \"_s_flt\", cmp_style(a.last_year_min, a.all_years_min) as \"_s_ly\"\nfrom compare_delay('hour', now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array['__all'], array['__all'], array['__all']) a left join compare_delay('hour', now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[] || pins(${ghim:sqlstring})) f using (key)\norder by a.sort_key"
     }
    ],
    "options": {

@@ -62,6 +62,13 @@ CREATE OR REPLACE FUNCTION day_end(at timestamptz) RETURNS timestamptz LANGUAGE 
 CREATE OR REPLACE FUNCTION play_clock(p bigint, s bigint, k integer) RETURNS timestamptz LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN p = 0 THEN now() ELSE least(now(), to_timestamp(p) + (now() - to_timestamp(s)) * k) END $$;
 
+-- Xe đã ghim (biến ẩn "ghim" trên dashboard: mã xe cách nhau bằng dấu phẩy) đi kèm trong mảng trạng thái dưới dạng 'pin:<mã xe>'; chọn
+-- trạng thái Ghim ('pinned') thì xe có tên trong đó khớp bộ lọc.
+CREATE OR REPLACE FUNCTION pins(list text) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
+  SELECT array(SELECT 'pin:' || trim(x) FROM unnest(string_to_array(list, ',')) x WHERE trim(x) <> '') $$;
+CREATE OR REPLACE FUNCTION is_pinned(statuses text[], v text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT 'pinned' = ANY(statuses) AND 'pin:' || v = ANY(statuses) $$;
+
 -- Lọc theo trạng thái: khớp mức trễ, hoặc khớp cờ
 CREATE OR REPLACE FUNCTION status_match(statuses text[], s text, abnormal boolean, stationary boolean)
 RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
@@ -241,7 +248,7 @@ SELECT f.ts, f.lat, f.lon, f.vehicle_id, f.route_id, round(f.delay_sec / 60.0, 1
 FROM w, flagged f
 LEFT JOIN gtfs_stop sp ON sp.stop_id = f.passed_stop
 LEFT JOIN gtfs_stop sn ON sn.stop_id = f.next_stop
-WHERE status_match(statuses, f.status, f.abnormal, f.stationary)
+WHERE status_match(statuses, f.status, f.abnormal, f.stationary) OR is_pinned(statuses, f.vehicle_id)
 $$;
 CREATE FUNCTION map_points(t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
 RETURNS TABLE (ts timestamptz, lat double precision, lon double precision, vehicle_id text, route_id text,
@@ -262,7 +269,7 @@ LANGUAGE sql STABLE AS $$
   FROM stop_passage e, view_window(t_from, t_to) w
   WHERE e.passed_ts BETWEEN w.t0 AND w.t1 AND e.scheduled_ts BETWEEN w.t0 - INTERVAL '6 hours' AND w.t1 + INTERVAL '6 hours'
     AND e.vehicle_id IS NOT NULL AND NOT e.first_sight AND pick(routes, e.route_id) AND pick(vehicles, e.vehicle_id)
-    AND ('__all' = ANY(statuses) OR status_match(statuses, delay_status(e.delay_sec),
+    AND ('__all' = ANY(statuses) OR is_pinned(statuses, e.vehicle_id) OR status_match(statuses, delay_status(e.delay_sec),
          'abnormal' = ANY(statuses) AND had_alert(e.vehicle_id, 'vehicle_late', e.passed_ts),
          'stationary' = ANY(statuses) AND had_alert(e.vehicle_id, 'stationary', e.passed_ts)))
 $$;
@@ -353,28 +360,10 @@ LANGUAGE sql STABLE AS $$
                           CASE WHEN x.est THEN 'giờ tới ước tính từ tọa độ' WHEN x.first_sight THEN 'không rõ đúng lúc qua (vừa thấy lại xe)' END), ''),
          x.lich, CASE WHEN x.est THEN '~' || to_char(x.ts AT TIME ZONE 'America/New_York', 'HH24:MI')
                       ELSE to_char(x.ts AT TIME ZONE 'America/New_York', 'HH24:MI:SS') END,
-         CASE WHEN NOT x.first_sight THEN phut(x.delay_sec) END, CASE WHEN NOT x.first_sight AND NOT x.est THEN status_label(delay_status(x.delay_sec)) END
+         CASE WHEN NOT x.first_sight THEN phut(x.delay_sec) END, CASE WHEN x.first_sight OR x.est THEN NULL
+              WHEN EXISTS (SELECT 1 FROM alert a WHERE a.vehicle_id = v AND a.kind = 'vehicle_late' AND x.ts >= a.started_at + INTERVAL '3 minutes'
+                           AND x.ts <= coalesce(a.ended_at, a.updated_at)) THEN 'Trễ bất thường'
+              ELSE status_label(delay_status(x.delay_sec)) END
   FROM x JOIN trips r USING (trip_id) LEFT JOIN gtfs_stop g ON g.stop_id = x.stop_id ORDER BY r.b DESC, x.trip_id, x.seq DESC $$;
 
--- Thay đổi trạng thái của xe trong cùng khoảng đó, mới nhất trước: đổi mức trễ khi qua trạm, và các cảnh báo (từ lúc – tới lúc).
-CREATE OR REPLACE FUNCTION vehicle_events(v text, t_from timestamptz, t_to timestamptz)
-RETURNS TABLE (luc text, trang_thai text, chi_tiet text) LANGUAGE sql STABLE AS $$
-  WITH w AS MATERIALIZED (SELECT * FROM view_window(t_from, t_to)),
-  p AS (SELECT s.passed_ts AS ts, delay_status(s.delay_sec) AS st, lag(delay_status(s.delay_sec)) OVER (ORDER BY s.passed_ts, s.stop_sequence) AS truoc,
-               s.delay_sec, coalesce(g.stop_name, s.stop_id) AS stop
-        FROM w, stop_passage s LEFT JOIN gtfs_stop g USING (stop_id)
-        WHERE v <> '' AND s.vehicle_id = v AND NOT s.first_sight AND s.passed_ts BETWEEN w.t0 AND w.t1
-          AND s.scheduled_ts BETWEEN w.t0 - INTERVAL '6 hours' AND w.t1 + INTERVAL '6 hours'),
-  e AS (
-    SELECT ts, NULL::timestamptz AS den, status_label(st) AS ten,
-           format('%s tại %s, trễ %s phút', CASE WHEN truoc IS NULL THEN 'Lượt đầu trong ngày' ELSE 'Trước đó: ' || status_label(truoc) || '. Đổi' END,
-                  stop, phut(delay_sec)) AS ct, false AS mo
-    FROM p WHERE truoc IS DISTINCT FROM st
-    UNION ALL
-    SELECT a.started_at, CASE WHEN a.ended_at <= w.t1 THEN a.ended_at END,
-           CASE a.kind WHEN 'vehicle_late' THEN 'Trễ bất thường' WHEN 'stationary' THEN 'Đứng yên' ELSE 'Mất kết nối' END,
-           CASE WHEN coalesce(a.ended_at, a.updated_at) <= w.t1 THEN a.detail END, coalesce(a.ended_at, 'infinity') > w.t1
-    FROM w, alert a WHERE v <> '' AND a.vehicle_id = v AND a.started_at BETWEEN w.t0 AND w.t1)
-  SELECT to_char(ts AT TIME ZONE 'America/New_York', 'HH24:MI') || CASE WHEN den IS NOT NULL THEN '–' || to_char(den AT TIME ZONE 'America/New_York', 'HH24:MI')
-                                                                       WHEN mo THEN ' – nay' ELSE '' END, ten, ct
-  FROM e ORDER BY ts DESC $$;
+DROP FUNCTION IF EXISTS vehicle_events(text, timestamptz, timestamptz);
