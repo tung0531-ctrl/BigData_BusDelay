@@ -332,9 +332,15 @@ GLOBAL_NOTE = (" Con lăn để phóng to/thu nhỏ, kéo để dời, thanh tr�
 NET_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
        100.0 * avg((delay_sec > 300)::int) as "% lượt qua trạm trễ trên 5 phút"
 from stop_passage group by 1 order by 1"""
-ALERT_TREND_SQL = ("select time_bucket('15 minutes', started_at) as time, "
-                   + ", ".join(f"count(*) filter (where kind = '{k}') as \"{t}\"" for k, t, _ in ALERTS)
-                   + "\nfrom alert group by 1 order by 1")
+# Cấu thành tổng số xe (15/12): bảng status_snapshot (ảnh chụp mỗi 5 phút, record_status_snapshot trong dashboard.sql),
+# mỗi xe một trạng thái theo ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > mức trễ
+MIX = [("early", "#5794F2"), ("on_time", "#73BF69"), ("late", "#FF9830"), ("severe", "#F2495C"), ("abnormal", "#C4162A"),
+       ("stationary", "#FADE2A"), ("lost", "#F2F2F2"), ("unknown", "#8E8E8E")]
+MIX_LABEL = {k: t for k, t, _ in STATUS}
+MIX_SQL = ("select ts as time, "
+           + ", ".join(f"coalesce(max(n) filter (where status = '{k}'), 0) as \"{MIX_LABEL[k]}\"" for k, _ in MIX)
+           + ",\n       max(n) filter (where status = 'route_abnormal') as \"Số tuyến bất thường\""
+           + "\nfrom status_snapshot group by 1 order by 1")
 LEGEND = ('<div style="text-align:center;font-size:15px">' + " &nbsp;·&nbsp; ".join(
     f'<span style="color:{c}">{m}</span> {t}' for m, c, t in [
         ("●", "#5794F2", "Sớm"), ("●", "#73BF69", "Đúng giờ"), ("●", "#FF9830", "Trễ nhẹ"),
@@ -405,9 +411,14 @@ from map_points({F_SEL})""",
                ["phút", "%"],
                "Mọi tuyến, mọi lượt xe qua trạm trong toàn bộ dữ liệu đang giữ (tối đa 4 tuần). Đường cam: tỷ lệ lượt qua trạm "
                "trễ trên 5 phút so với lịch (thay cho ô số \"Lượt qua trạm trễ trên 5 phút\" cũ)."),
-    zoom_chart(13, "Cảnh báo mới theo thời gian (15 phút, toàn bộ dữ liệu)", 12, 37, 12, 10, ALERT_TREND_SQL,
-               [{"name": t, "type": "bar", "color": c, "stack": "cb"} for _, t, c in ALERTS], ["số cảnh báo"],
-               "Số cảnh báo bắt đầu trong mỗi khoảng 15 phút, theo loại, trong toàn bộ dữ liệu."),
+    zoom_chart(13, "Cấu thành tổng số xe (và số tuyến bất thường) – mỗi 5 phút, toàn bộ dữ liệu", 12, 37, 12, 10, MIX_SQL,
+               [{"name": MIX_LABEL[k], "type": "bar", "color": c, "stack": "xe"} for k, c in MIX]
+               + [{"name": "Số tuyến bất thường", "type": "line", "color": "#B877D9", "axis": 1, "width": 2}],
+               ["số xe", "số tuyến"],
+               "Mỗi cột: số xe đang chạy tại mốc 5 phút đó, chia theo trạng thái như trên bản đồ; cột cao = tổng số xe. Mỗi xe "
+               "chỉ tính một trạng thái, ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > Trễ nghiêm trọng / Trễ nhẹ / Đúng "
+               "giờ / Sớm; Không rõ = chuyến không có trong lịch. Đường tím (trục phải): số tuyến đang bị cảnh báo tuyến trễ "
+               "bất thường. Ảnh chụp do stream và luồng tính bù ghi mỗi 5 phút (bảng status_snapshot)."),
     row(141, "Data cục bộ (tại giờ đang xem: trực tiếp = bây giờ, phát lại = giờ đang phát)", 47),
     panel(6, "table", "10 tuyến trễ nhất (xe đang chạy)", 0, 48, 12, 9, f"""
 with {RUNNING}

@@ -171,6 +171,7 @@ DECLARE
   dt text;
   hr int;
   changed int;
+  m timestamptz;
 BEGIN
   t := p_at;
   IF t IS NULL THEN SELECT max(ts) INTO t FROM vehicle_position WHERE ts > now() - INTERVAL '2 days'; END IF;
@@ -263,6 +264,14 @@ BEGIN
   UPDATE alert a SET ended_at = a.updated_at
   WHERE a.ended_at IS NULL AND a.updated_at <= t - INTERVAL '2 minutes'
     AND NOT EXISTS (SELECT 1 FROM _cur c WHERE c.kind = a.kind AND c.subject = a.subject);
+
+  -- Qua mốc 5 phút mới: chụp số xe theo trạng thái (record_status_snapshot, infra/sql/dashboard.sql). Lỗi ở bước này
+  -- (vd chưa áp dashboard.sql) chỉ ghi chú, không làm hỏng việc cảnh báo.
+  m := time_bucket(INTERVAL '5 minutes', t);
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM status_snapshot WHERE ts = m) THEN PERFORM record_status_snapshot(m); END IF;
+  EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'record_status_snapshot lỗi: %', SQLERRM;
+  END;
   RETURN changed;
 END
 $fn$;

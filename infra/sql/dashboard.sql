@@ -91,10 +91,10 @@ lost AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, 
          WHERE p.ts > w.c - INTERVAL '70 minutes' AND p.ts <= w.c AND p.vehicle_id NOT IN (SELECT vehicle_id FROM cur)
          ORDER BY p.vehicle_id, p.ts DESC),
 pts AS (
-  -- chuyến chưa qua trạm nào: trực tiếp dùng lịch đang nạp (trip_last_stop) để phân biệt Không rõ; phát lại ngày cũ
-  -- không còn lịch đó nên coi là Đúng giờ
+  -- chuyến chưa qua trạm nào: có trong lịch đang nạp (trip_last_stop) = Đúng giờ; không có = Không rõ khi lịch đó còn phủ
+  -- giờ đang xem (trực tiếp hoặc trong 1 ngày qua); ngày cũ hơn không còn lịch để so nên coi là Đúng giờ
   SELECT c.ts, c.lat, c.lon, c.vehicle_id, c.route_id, d.delay_sec,
-         CASE WHEN d.delay_sec IS NOT NULL OR w.live THEN passage_status(d.delay_sec, c.trip_id)
+         CASE WHEN d.delay_sec IS NOT NULL OR w.live OR w.c > now() - INTERVAL '1 day' THEN passage_status(d.delay_sec, c.trip_id)
               WHEN c.trip_id IS NOT NULL THEN 'on_time' ELSE 'unknown' END AS status,
          d.stop_id AS passed_stop, d.passed_ts AS passed_at, n.stop_id AS next_stop, n.predicted_ts AS next_eta
   FROM w, cur c
@@ -189,3 +189,21 @@ $$;
 CREATE OR REPLACE FUNCTION cmp_style(v numeric, base numeric) RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE WHEN v IS NULL OR base IS NULL OR v = base THEN '{}'
               WHEN v < base THEN '{"color": "#73BF69"}' ELSE '{"color": "#F2495C"}' END $$;
+
+-- Ảnh chụp số xe theo trạng thái mỗi 5 phút (biểu đồ "Cấu thành tổng số xe", quyết định 15/12): cùng logic bản đồ
+-- (map_points tại mốc m), mỗi xe một trạng thái theo ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > mức trễ; thêm số
+-- tuyến đang bất thường (status = 'route_abnormal'). refresh_alerts gọi mỗi khi qua mốc 5 phút (stream và luồng tính bù);
+-- tính lại một khoảng: SELECT record_status_snapshot(m) FROM generate_series(a, b, interval '5 minutes') m;
+CREATE TABLE IF NOT EXISTS status_snapshot (ts timestamptz NOT NULL, status text NOT NULL, n integer NOT NULL,
+                                            PRIMARY KEY (ts, status));
+CREATE OR REPLACE FUNCTION record_status_snapshot(m timestamptz) RETURNS void LANGUAGE sql AS $$
+  DELETE FROM status_snapshot WHERE ts = m OR ts < now() - INTERVAL '4 weeks';  -- giữ 4 tuần như dữ liệu chi tiết
+  INSERT INTO status_snapshot
+  SELECT m, CASE WHEN status = 'lost' THEN 'lost' WHEN abnormal THEN 'abnormal' WHEN stationary THEN 'stationary' ELSE status END,
+         count(*)
+  FROM map_points(m, m, array['__all'], array['__all'], array['__all']) GROUP BY 2
+  UNION ALL
+  SELECT m, 'route_abnormal', count(*) FROM alert a
+  WHERE a.kind = 'route_abnormal' AND a.started_at <= m
+    AND ((a.ended_at IS NULL AND a.updated_at > m - INTERVAL '5 minutes') OR a.ended_at >= m);
+$$;
