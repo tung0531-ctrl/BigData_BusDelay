@@ -43,14 +43,19 @@ CREATE OR REPLACE FUNCTION live_label() RETURNS text LANGUAGE sql STABLE AS $$
     ELSE 'Không có dữ liệu mới · đủ tới ' || to_char(ready_ts AT TIME ZONE 'America/New_York', 'DD/MM HH24:MI') END
   FROM (SELECT max(ready_ts) AS ready_ts FROM stream_progress) x $$;
 
--- Cửa sổ quan sát. Mốc kết thúc tới/vượt data_clock = xem trực tiếp: bản đồ hiện tại data_clock, thống kê tính từ 0h hôm nay
--- (giờ Boston). Ngược lại = phát lại: [t_from = mốc bắt đầu, t_to = giờ đang phát (play_clock)].
+-- Cửa sổ quan sát: t1 = giờ đang xem, t0 = 0h của ngày đang xem (giờ Boston), cho mọi số "trong ngày" (sửa 15/12: trước đó phát
+-- lại chỉ cộng từ mốc bắt đầu phát, nên vừa chọn mốc là bảng trống). Mốc kết thúc tới/vượt data_clock = xem trực tiếp
+-- (t1 = data_clock); ngược lại = phát lại (t1 = t_to = giờ đang phát, play_clock). t_from (mốc bắt đầu phát) không còn dùng để tính.
 CREATE OR REPLACE FUNCTION view_window(t_from timestamptz, t_to timestamptz)
 RETURNS TABLE (live boolean, t0 timestamptz, t1 timestamptz) LANGUAGE sql STABLE AS $$
-  SELECT l,
-         CASE WHEN l THEN date_trunc('day', c AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York' ELSE t_from END,
-         CASE WHEN l THEN c ELSE t_to END
-  FROM (SELECT c, t_to >= c AS l FROM (SELECT data_clock() AS c) y) x $$;
+  SELECT l, date_trunc('day', t AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York', t
+  FROM (SELECT t_to >= c AS l, least(t_to, c) AS t FROM (SELECT data_clock() AS c) y) x $$;
+
+-- Cuối ngày đang xem (giờ Boston), hoặc data_clock nếu là hôm nay: bảng theo khung giờ hiện mọi khung giờ có dữ liệu của ngày đó,
+-- kể cả các giờ sau giờ đang phát.
+CREATE OR REPLACE FUNCTION day_end(at timestamptz) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT least(data_clock(), (date_trunc('day', at AT TIME ZONE 'America/New_York') + INTERVAL '1 day') AT TIME ZONE 'America/New_York'
+                             - INTERVAL '1 microsecond') $$;
 
 -- Giờ đang phát khi phát lại (quyết định 14/12 tối): p = mốc bắt đầu (epoch giây; 0 = xem trực tiếp), s = lúc bắt đầu
 -- phát (epoch, biến ẩn Grafana tính khi tải trang/đổi mốc/đổi tốc độ), k = tốc độ. Đuổi kịp hiện tại thì thành trực tiếp.

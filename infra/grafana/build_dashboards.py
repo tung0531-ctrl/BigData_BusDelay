@@ -83,6 +83,7 @@ WIN = "to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})"
 SINCE = "(case when ${play} = 0 then now() else to_timestamp(${play}) end)"  # đầu cửa sổ cho danh sách tuyến/xe
 NOW = NOW_T.replace("WIN_SQL", WIN)
 FLEET = f"f as materialized (select * from fleet_at({NOW}))"
+DAY = f"now(), day_end((select t1 from view_window({WIN})))"  # cả ngày đang xem: bảng theo khung giờ
 F_ALL = f"{WIN}, array['__all'], array['__all'], array['__all']"
 F_SEL = f"{WIN}, array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]"
 STATUS = [  # mã trạng thái, nhãn, màu (mã 0–5 tô màu điểm trên bản đồ; 2 cờ hiện bằng biểu tượng ❗)
@@ -98,7 +99,7 @@ CODE_FIELD = {  # status_code(): 0 sớm, 1 đúng giờ, 2 trễ nhẹ, 3 trễ
 }
 RT_DESC = ("Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = "
            "phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); "
-           "thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi "
+           "số trong ngày tính từ 0h của ngày đang phát tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi "
            "tốc độ thì phát lại từ đầu mốc.")
 
 
@@ -158,16 +159,16 @@ def stats_tables(pid, y):
                 {"color": "blue", "value": None}, {"color": "green", "value": -5}, {"color": "orange", "value": 5},
                 {"color": "red", "value": 10}]}}]
     cfg = {"defaults": {"custom": {"minWidth": 70}}, "overrides": [
-        {"matcher": {"id": "byRegexp", "options": "TB .*"}, "properties": heat},
+        {"matcher": {"id": "byRegexp", "options": "(TB|Độ trễ) .*"}, "properties": heat},
         {"matcher": {"id": "byName", "options": "Trạm vừa qua"}, "properties": [{"id": "custom.width", "value": 260}]}]}
     desc = ("Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở "
             "trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h "
-            "hôm nay (phát lại: từ mốc đã chọn); lọc trạng thái theo trạng thái lúc xe qua từng trạm. ")
+            "của ngày đang xem tới giờ đang xem; lọc trạng thái theo trạng thái lúc xe qua từng trạm. ")
     return [
         panel(pid, "table", "Thống kê độ trễ theo xe", 0, y, 24, 10, f"""
 with {NOW_SEL},
 g as (select vehicle_id, {day}, string_agg(distinct route_id, ', ') as routes from delay_records({F_SEL}) group by 1)
-select vehicle_id as "Xe", coalesce(n.route_id, g.routes) as "Tuyến", phut(n.delay_sec) as "TB ngay lúc này (phút)",
+select vehicle_id as "Xe", coalesce(n.route_id, g.routes) as "Tuyến", phut(n.delay_sec) as "Độ trễ lúc này (phút)",
        n.passed_stop as "Trạm vừa qua",
        to_char((n.passed_ts - make_interval(secs => n.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as "Lịch",
        to_char(n.passed_ts at time zone 'America/New_York', 'HH24:MI') as "Qua lúc",
@@ -180,17 +181,19 @@ from n full join g using (vehicle_id) order by n.delay_sec desc nulls last, g.tb
 with {NOW_SEL},
 c as (select route_id, avg(delay_sec) as av, count(delay_sec) as co_do, count(*) as chay from n group by 1),
 g as (select route_id, {day}, count(distinct vehicle_id) as xe from delay_records({F_SEL}) group by 1)
-select route_id as "Tuyến", phut(c.av) as "TB ngay lúc này (phút)", coalesce(c.co_do, 0) as "Xe có số đo",
+select route_id as "Tuyến", phut(c.av) as "TB các xe lúc này (phút)", coalesce(c.co_do, 0) as "Xe có số đo",
        coalesce(c.chay, 0) as "Xe đang chạy", g.tb as "TB trong ngày (phút)", g.mn as "Min trong ngày", g.mx as "Max trong ngày",
        g.xe as "Số xe trong ngày"
 from c full join g using (route_id) order by c.av desc nulls last, g.tb desc nulls last""",
-              desc=desc + "Xe có số đo: đã qua ít nhất một trạm của chuyến hiện tại, chỉ các xe này được tính vào TB ngay lúc này.",
+              desc=desc + "Xe có số đo: đã qua ít nhất một trạm của chuyến hiện tại, chỉ các xe này được tính vào TB các xe lúc này.",
               options={"showHeader": True}, fieldConfig=cfg),
         panel(pid + 2, "table", "Thống kê độ trễ theo khung giờ (giờ Boston)", 14, y + 10, 10, 10, f"""
 select to_char(local_hour, 'DD/MM HH24"h"') as "Khung giờ", phut(avg(delay_sec)) as "TB (phút)", phut(min(delay_sec)) as "Min (phút)",
        phut(max(delay_sec)) as "Max (phút)", count(*) as "Bản ghi", count(distinct vehicle_id) as "Số xe"
-from delay_records({F_SEL}) group by local_hour order by local_hour""",
-              desc=desc, options={"showHeader": True}, fieldConfig=cfg),
+from delay_records({F_SEL.replace(WIN, DAY)}) group by local_hour order by local_hour""",
+              desc="Theo bộ lọc. Mọi khung giờ có dữ liệu của ngày đang xem, kể cả các giờ sau giờ đang phát. TB = tổng độ trễ của mọi lượt "
+                   "xe qua trạm trong giờ đó chia cho số lượt (cột Bản ghi); lượt đến sớm mang dấu âm. Lượt thuộc khung giờ mà xe thực sự "
+                   "qua trạm, không phải giờ theo lịch. Xe qua nhiều trạm thì góp nhiều lượt.", options={"showHeader": True}, fieldConfig=cfg),
     ]
 
 
@@ -219,7 +222,9 @@ from compare_delay('total', {F_SEL})"""
 from compare_delay('{grp}', {F_ALL}) a left join compare_delay('{grp}', {F_SEL}) f using (key)
 order by a.sort_key"""
         styles = {"TB hiện tại": "_s_now", "TB đang lọc": "_s_flt", "TB năm ngoái": "_s_ly"}
-    desc = ("Đơn vị: phút. TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. "
+    if grp == "hour":   # như bảng thống kê theo khung giờ: cả ngày đang xem
+        sql = sql.replace(WIN, DAY)
+    desc = ("Đơn vị: phút. Tính từ 0h của ngày đang xem tới giờ đang xem (theo khung giờ: cả ngày). TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. "
             "Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, "
             "cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng "
             "điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. "

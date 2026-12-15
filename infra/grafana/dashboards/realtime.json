@@ -125,7 +125,7 @@
    "id": 100,
    "type": "stat",
    "title": "Chế độ xem",
-   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc.",
+   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); số trong ngày tính từ 0h của ngày đang phát tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -367,7 +367,7 @@
    "id": 102,
    "type": "geomap",
    "title": "Bản đồ xe buýt",
-   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. Dữ liệu vị trí chi tiết giữ 4 tuần.",
+   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); số trong ngày tính từ 0h của ngày đang phát tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. Dữ liệu vị trí chi tiết giữ 4 tuần.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -772,7 +772,7 @@
    "id": 120,
    "type": "table",
    "title": "Thống kê độ trễ theo xe",
-   "description": "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h hôm nay (phát lại: từ mốc đã chọn); lọc trạng thái theo trạng thái lúc xe qua từng trạm. Một xe chỉ có một số đo lúc này. Để trống: xe không còn chạy, hoặc chưa qua trạm nào của chuyến hiện tại. Tuyến: tuyến đang chạy; xe đã nghỉ thì liệt kê các tuyến đã chạy trong ngày.",
+   "description": "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h của ngày đang xem tới giờ đang xem; lọc trạng thái theo trạng thái lúc xe qua từng trạm. Một xe chỉ có một số đo lúc này. Để trống: xe không còn chạy, hoặc chưa qua trạm nào của chuyến hiện tại. Tuyến: tuyến đang chạy; xe đã nghỉ thì liệt kê các tuyến đã chạy trong ngày.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -793,7 +793,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\ng as (select vehicle_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, string_agg(distinct route_id, ', ') as routes from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by 1)\nselect vehicle_id as \"Xe\", coalesce(n.route_id, g.routes) as \"Tuyến\", phut(n.delay_sec) as \"TB ngay lúc này (phút)\",\n       n.passed_stop as \"Trạm vừa qua\",\n       to_char((n.passed_ts - make_interval(secs => n.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(n.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\", g.cnt as \"Bản ghi trong ngày\"\nfrom n full join g using (vehicle_id) order by n.delay_sec desc nulls last, g.tb desc nulls last"
+     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\ng as (select vehicle_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, string_agg(distinct route_id, ', ') as routes from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by 1)\nselect vehicle_id as \"Xe\", coalesce(n.route_id, g.routes) as \"Tuyến\", phut(n.delay_sec) as \"Độ trễ lúc này (phút)\",\n       n.passed_stop as \"Trạm vừa qua\",\n       to_char((n.passed_ts - make_interval(secs => n.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(n.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\", g.cnt as \"Bản ghi trong ngày\"\nfrom n full join g using (vehicle_id) order by n.delay_sec desc nulls last, g.tb desc nulls last"
     }
    ],
    "options": {
@@ -809,7 +809,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "TB .*"
+       "options": "(TB|Độ trễ) .*"
       },
       "properties": [
        {
@@ -864,7 +864,7 @@
    "id": 121,
    "type": "table",
    "title": "Thống kê độ trễ theo tuyến",
-   "description": "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h hôm nay (phát lại: từ mốc đã chọn); lọc trạng thái theo trạng thái lúc xe qua từng trạm. Xe có số đo: đã qua ít nhất một trạm của chuyến hiện tại, chỉ các xe này được tính vào TB ngay lúc này.",
+   "description": "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h của ngày đang xem tới giờ đang xem; lọc trạng thái theo trạng thái lúc xe qua từng trạm. Xe có số đo: đã qua ít nhất một trạm của chuyến hiện tại, chỉ các xe này được tính vào TB các xe lúc này.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -885,7 +885,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\nc as (select route_id, avg(delay_sec) as av, count(delay_sec) as co_do, count(*) as chay from n group by 1),\ng as (select route_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, count(distinct vehicle_id) as xe from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by 1)\nselect route_id as \"Tuyến\", phut(c.av) as \"TB ngay lúc này (phút)\", coalesce(c.co_do, 0) as \"Xe có số đo\",\n       coalesce(c.chay, 0) as \"Xe đang chạy\", g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\",\n       g.xe as \"Số xe trong ngày\"\nfrom c full join g using (route_id) order by c.av desc nulls last, g.tb desc nulls last"
+     "rawSql": "with mp as materialized (select * from map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[])),\nf as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))),\nn as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost'),\nc as (select route_id, avg(delay_sec) as av, count(delay_sec) as co_do, count(*) as chay from n group by 1),\ng as (select route_id, count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx, count(distinct vehicle_id) as xe from delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by 1)\nselect route_id as \"Tuyến\", phut(c.av) as \"TB các xe lúc này (phút)\", coalesce(c.co_do, 0) as \"Xe có số đo\",\n       coalesce(c.chay, 0) as \"Xe đang chạy\", g.tb as \"TB trong ngày (phút)\", g.mn as \"Min trong ngày\", g.mx as \"Max trong ngày\",\n       g.xe as \"Số xe trong ngày\"\nfrom c full join g using (route_id) order by c.av desc nulls last, g.tb desc nulls last"
     }
    ],
    "options": {
@@ -901,7 +901,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "TB .*"
+       "options": "(TB|Độ trễ) .*"
       },
       "properties": [
        {
@@ -956,7 +956,7 @@
    "id": 122,
    "type": "table",
    "title": "Thống kê độ trễ theo khung giờ (giờ Boston)",
-   "description": "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h hôm nay (phát lại: từ mốc đã chọn); lọc trạng thái theo trạng thái lúc xe qua từng trạm. ",
+   "description": "Theo bộ lọc. Mọi khung giờ có dữ liệu của ngày đang xem, kể cả các giờ sau giờ đang phát. TB = tổng độ trễ của mọi lượt xe qua trạm trong giờ đó chia cho số lượt (cột Bản ghi); lượt đến sớm mang dấu âm. Lượt thuộc khung giờ mà xe thực sự qua trạm, không phải giờ theo lịch. Xe qua nhiều trạm thì góp nhiều lượt.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -977,7 +977,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", phut(avg(delay_sec)) as \"TB (phút)\", phut(min(delay_sec)) as \"Min (phút)\",\n       phut(max(delay_sec)) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by local_hour order by local_hour"
+     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", phut(avg(delay_sec)) as \"TB (phút)\", phut(min(delay_sec)) as \"Min (phút)\",\n       phut(max(delay_sec)) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by local_hour order by local_hour"
     }
    ],
    "options": {
@@ -993,7 +993,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "TB .*"
+       "options": "(TB|Độ trễ) .*"
       },
       "properties": [
        {
@@ -1251,7 +1251,7 @@
    "id": 130,
    "type": "table",
    "title": "So sánh độ trễ trung bình: tổng hợp",
-   "description": "Đơn vị: phút. TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "description": "Đơn vị: phút. Tính từ 0h của ngày đang xem tới giờ đang xem (theo khung giờ: cả ngày). TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1328,7 +1328,7 @@
    "id": 131,
    "type": "table",
    "title": "So sánh độ trễ trung bình theo tuyến",
-   "description": "Đơn vị: phút. TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "description": "Đơn vị: phút. Tính từ 0h của ngày đang xem tới giờ đang xem (theo khung giờ: cả ngày). TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1417,7 +1417,7 @@
    "id": 132,
    "type": "table",
    "title": "So sánh độ trễ trung bình theo khung giờ (giờ Boston)",
-   "description": "Đơn vị: phút. TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
+   "description": "Đơn vị: phút. Tính từ 0h của ngày đang xem tới giờ đang xem (theo khung giờ: cả ngày). TB hiện tại: mọi xe; TB đang lọc: chỉ các xe/tuyến/trạng thái đang chọn ở bộ lọc. Năm ngoái/các năm: TB độ trễ trong dữ liệu lịch sử MBTA (các năm đã batch), lấy cùng tuyến, cùng loại ngày (ngày thường/cuối tuần) và cùng giờ với từng bản ghi hiện tại rồi lấy trung bình, để so cùng điều kiện. Màu: xanh = thấp hơn (ít trễ hơn) TB các năm, đỏ = cao hơn; TB các năm để màu trắng. Cả hiện tại và lịch sử đều là độ trễ thực tế khi xe qua trạm (lịch sử MBTA chỉ đo ở các trạm mốc). Không có so sánh theo xe vì dữ liệu lịch sử không có mã xe.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -1438,7 +1438,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select a.key as \"Khung giờ\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", cmp_style(a.now_min, a.all_years_min) as \"_s_now\",\n       cmp_style(f.now_min, a.all_years_min) as \"_s_flt\", cmp_style(a.last_year_min, a.all_years_min) as \"_s_ly\"\nfrom compare_delay('hour', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all']) a left join compare_delay('hour', to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) f using (key)\norder by a.sort_key"
+     "rawSql": "select a.key as \"Khung giờ\", a.now_min as \"TB hiện tại\", f.now_min as \"TB đang lọc\", a.last_year_min as \"TB năm ngoái\",\n       a.all_years_min as \"TB các năm\", cmp_style(a.now_min, a.all_years_min) as \"_s_now\",\n       cmp_style(f.now_min, a.all_years_min) as \"_s_flt\", cmp_style(a.last_year_min, a.all_years_min) as \"_s_ly\"\nfrom compare_delay('hour', now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array['__all'], array['__all'], array['__all']) a left join compare_delay('hour', now(), day_end((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) f using (key)\norder by a.sort_key"
     }
    ],
    "options": {
