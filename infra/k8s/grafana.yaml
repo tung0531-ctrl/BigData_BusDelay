@@ -50,6 +50,9 @@ spec:
         - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}   # không tự tải plugin mặc định từ Internet lúc khởi động
         - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/realtime.json}
         - {name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL, value: 10s}
+        # dọn bộ nhớ sớm, trước khi chạm trần của pod (15/12)
+        - {name: GOMEMLIMIT, value: 1000MiB}
+        - {name: GOMAXPROCS, value: "4"}
         ports:
         - {name: http, containerPort: 3000}
         readinessProbe:
