@@ -83,6 +83,8 @@ WIN = "to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})"
 SINCE = "(case when ${play} = 0 then now() else to_timestamp(${play}) end)"  # đầu cửa sổ cho danh sách tuyến/xe
 NOW = NOW_T.replace("WIN_SQL", WIN)
 FLEET = f"f as materialized (select * from fleet_at({NOW}))"
+XE = "${xe:sqlstring}"  # mã xe đang mở ở khung chi tiết, đã bọc nháy an toàn; rỗng = chưa chọn
+F_XE = f"{WIN}, array['__all'], array[{XE}], array['__all']"
 DAY = f"now(), day_end((select t1 from view_window({WIN})))"  # cả ngày đang xem: bảng theo khung giờ
 F_ALL = f"{WIN}, array['__all'], array['__all'], array['__all']"
 F_SEL = f"{WIN}, array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]"
@@ -125,6 +127,8 @@ order by __value = 0 desc, __value desc"""},
         {"name": "speed", "label": "Tốc độ", "type": "custom", "query": "1x : 1,10x : 10,30x : 30,60x : 60",
          "current": {"text": "1x", "value": "1"}},
         # lúc bắt đầu phát: chỉ tính lại khi tải trang hoặc đổi mốc/tốc độ (tên biến trong chú thích để Grafana coi là phụ thuộc)
+        # xe đang mở ở khung "Chi tiết xe" (ẩn; bấm vào xe trên bản đồ thì đổi)
+        {"name": "xe", "type": "textbox", "hide": 2, "query": "", "current": {"text": "", "value": ""}},
         {"name": "t_start", "type": "query", "datasource": DS, "refresh": 1, "hide": 2,
          "query": "select extract(epoch from now())::bigint /* $play $speed */", "definition": "lúc bắt đầu phát"},
         multi | {"name": "route", "label": "Tuyến", "refresh": 2, "definition": "tuyến có dữ liệu; ❗ = bất thường",
@@ -401,11 +405,14 @@ from map_points({F_SEL})""",
     # chú giải: Geomap chỉ có chú giải theo ngưỡng số và tiêu đề không tô màu được, nên dùng panel chữ riêng
     {"id": 107, "type": "text", "title": "", "gridPos": {"x": 0, "y": 4, "w": 24, "h": 2}, "transparent": True,
      "options": {"mode": "html", "content": LEGEND}},
-    panel(102, "geomap", "Bản đồ xe buýt", 0, 6, 24, 20, "",
+    panel(102, "geomap", "Bản đồ xe buýt", 0, 6, 16, 20, "",
           desc=RT_DESC + " Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. "
                          "Dữ liệu vị trí chi tiết giữ 4 tuần.",
           fieldConfig={"defaults": {}, "overrides": [
-              {"matcher": {"id": "byName", "options": "Mã"}, "properties": [{"id": k, "value": v} for k, v in CODE_FIELD.items()]}]},
+              {"matcher": {"id": "byName", "options": "Mã"}, "properties": [{"id": k, "value": v} for k, v in CODE_FIELD.items()]},
+              {"matcher": {"id": "byName", "options": "Xe"}, "properties": [{"id": "links", "value": [
+                  {"title": "Xem chi tiết và lịch sử hành trình", "targetBlank": False,
+                   "url": "/d/busdelay-realtime?${__url.params:exclude:var-xe}&var-xe=${__value.text}"}]}]}]},
           options={"view": {"id": "coords", "lat": 42.34, "lon": -71.08, "zoom": 11, "allLayers": True},
                    "controls": {"showZoom": True, "mouseWheelZoom": True, "showScale": True},
                    "basemap": {"type": "default", "name": "Nền bản đồ"}, "tooltip": {"mode": "details"},
@@ -418,6 +425,17 @@ from map_points({F_SEL})""",
                        flag_layer("Đứng yên", "C", "yellow", "left")]})
     | {"targets": [target(MAP_SQL), dict(target(FLAG_SQL.replace("{k}", "vehicle_late")), refId="B"),
                    dict(target(FLAG_SQL.replace("{k}", "stationary")), refId="C")]},
+    panel(109, "volkovlabs-echarts-panel", "Chi tiết xe", 16, 6, 8, 20, "",
+          desc="Bấm vào một xe trên bản đồ để mở. Số liệu đang đọc giữ nguyên khi xe cập nhật vị trí; có số mới thì hiện nút Cập nhật. "
+               "Đóng: nút ✕ hoặc bấm chỗ trống trên bản đồ. Lịch sử hành trình tính từ 0h của ngày đang xem tới giờ đang xem.",
+          options={"renderer": "canvas", "map": "none", "editorMode": "code", "editor": {"format": "auto"},
+                   "themeEditor": {"name": "default", "config": "{}"},
+                   "getOption": open(os.path.join(os.path.dirname(__file__), "vehicle_panel.js"), encoding="utf-8").read()})
+    | {"targets": [
+        target(f"""select {XE} as xe, to_char(w.t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as at, m.*
+from view_window({WIN}) w left join ({MAP_SQL.replace(F_SEL, F_XE).replace(" order by ts", "")} where {XE} <> '') m on true"""),
+        dict(target(f"select * from vehicle_journey({XE}, {WIN})"), refId="B"),
+        dict(target(f"select * from vehicle_events({XE}, {WIN})"), refId="C")]},
     row(140, "Data toàn cục (toàn bộ dữ liệu theo thời gian; con lăn để phóng to/thu nhỏ, kéo để dời; vạch vàng = giờ đang xem)", 26),
     zoom_chart(108, "Độ trễ thực tế theo thời gian – các tuyến đang chọn (5 phút, 7 ngày)", 0, 27, 24, 10, TREND_SQL,
                [{"name": "Trễ TB (phút)", "type": "line", "color": "#5794F2"},

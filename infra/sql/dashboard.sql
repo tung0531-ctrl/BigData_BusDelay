@@ -318,3 +318,63 @@ CREATE OR REPLACE FUNCTION record_status_snapshot(m timestamptz) RETURNS void LA
   SELECT m, 'route_abnormal', count(*) FROM open_alerts_at(m) a WHERE a.kind = 'route_abnormal'
   HAVING EXISTS (SELECT 1 FROM vehicle_position p WHERE p.ts > m - INTERVAL '5 minutes' AND p.ts <= m);  -- không có dữ liệu: để trống
 $$;
+
+-- Lịch sử hành trình một xe (khung "Chi tiết xe", 15/12): các trạm đã qua từ 0h của ngày đang xem tới giờ đang xem, mới nhất trước.
+-- Bến cuối: MBTA không bao giờ báo xe đã tới (đo 15/12: 0/5.159 chuyến), nên thêm một dòng ước tính từ tọa độ = lúc xe bắt đầu nằm
+-- trong 100 m quanh vị trí cuối cùng của chuyến, khi chuyến đã xong (xe sang chuyến khác, hoặc im lặng hơn 5 phút). Chỉ để xem.
+-- first_sight (lần đầu thấy lại xe sau khi mất dữ liệu): vẫn liệt kê nhưng không ghi độ trễ, vì không rõ xe qua trạm lúc nào.
+CREATE OR REPLACE FUNCTION vehicle_journey(v text, t_from timestamptz, t_to timestamptz)
+RETURNS TABLE (trip_id text, trip_label text, route_id text, stop_name text, note text, lich text, qua text, delay_min numeric, status text)
+LANGUAGE sql STABLE AS $$
+  WITH p AS (SELECT s.*, t.last_stop_sequence AS last, min(s.passed_ts) OVER (PARTITION BY s.trip_id) AS a,
+                    max(s.passed_ts) OVER (PARTITION BY s.trip_id) AS b
+             FROM view_window(t_from, t_to) w, stop_passage s LEFT JOIN trip_terminal t USING (trip_id)
+             WHERE v <> '' AND s.vehicle_id = v AND s.passed_ts BETWEEN w.t0 AND w.t1
+               AND s.scheduled_ts BETWEEN w.t0 - INTERVAL '6 hours' AND w.t1 + INTERVAL '6 hours'),
+  pos AS (SELECT q.trip_id, q.ts, q.lat, q.lon, q.current_stop_sequence AS seq FROM view_window(t_from, t_to) w, vehicle_position q
+          WHERE v <> '' AND q.vehicle_id = v AND q.ts BETWEEN w.t0 AND w.t1),
+  fin AS (SELECT DISTINCT ON (trip_id) trip_id, ts, lat, lon, seq FROM pos ORDER BY trip_id, ts DESC),
+  done AS (SELECT f.*, t.stop_id, t.arrival_sec FROM fin f JOIN trip_terminal t ON t.trip_id = f.trip_id AND t.last_stop_sequence = f.seq
+           WHERE f.ts < (SELECT max(ts) FROM pos) OR f.ts < (SELECT t1 FROM view_window(t_from, t_to)) - INTERVAL '5 minutes'),
+  term AS (SELECT d.trip_id, d.stop_id, d.arrival_sec, min(q.ts) AS ts FROM done d JOIN pos q ON q.trip_id = d.trip_id AND q.seq = d.seq
+             AND power((q.lat - d.lat) * 111320, 2) + power((q.lon - d.lon) * 111320 * cos(radians(d.lat)), 2) < 10000
+           GROUP BY 1, 2, 3),
+  trips AS (SELECT DISTINCT p.trip_id, p.route_id, p.a, greatest(p.b, term.ts) AS b FROM p LEFT JOIN term USING (trip_id)),
+  x AS (SELECT p.trip_id, p.stop_id, p.passed_ts AS ts, p.stop_sequence AS seq, p.last, p.first_sight, p.delay_sec,
+               to_char(p.scheduled_ts AT TIME ZONE 'America/New_York', 'HH24:MI') AS lich, false AS est FROM p
+        UNION ALL
+        SELECT term.trip_id, term.stop_id, term.ts, 99999, 99999, false, NULL,
+               to_char(INTERVAL '1 second' * (term.arrival_sec % 86400), 'HH24:MI'), true
+        FROM term WHERE NOT EXISTS (SELECT 1 FROM p WHERE p.trip_id = term.trip_id AND p.stop_sequence = p.last))
+  SELECT x.trip_id, format('Chuyến %s · tuyến %s · %s–%s', x.trip_id, r.route_id, to_char(r.a AT TIME ZONE 'America/New_York', 'HH24:MI'),
+                           to_char(r.b AT TIME ZONE 'America/New_York', 'HH24:MI')),
+         r.route_id, coalesce(g.stop_name, x.stop_id),
+         nullif(concat_ws(' · ', CASE WHEN x.seq = 1 THEN 'Bến đầu' WHEN x.seq = x.last THEN 'Bến cuối' END,
+                          CASE WHEN x.est THEN 'giờ tới ước tính từ tọa độ' WHEN x.first_sight THEN 'không rõ đúng lúc qua (vừa thấy lại xe)' END), ''),
+         x.lich, CASE WHEN x.est THEN '~' || to_char(x.ts AT TIME ZONE 'America/New_York', 'HH24:MI')
+                      ELSE to_char(x.ts AT TIME ZONE 'America/New_York', 'HH24:MI:SS') END,
+         CASE WHEN NOT x.first_sight THEN phut(x.delay_sec) END, CASE WHEN NOT x.first_sight AND NOT x.est THEN status_label(delay_status(x.delay_sec)) END
+  FROM x JOIN trips r USING (trip_id) LEFT JOIN gtfs_stop g ON g.stop_id = x.stop_id ORDER BY r.b DESC, x.trip_id, x.seq DESC $$;
+
+-- Thay đổi trạng thái của xe trong cùng khoảng đó, mới nhất trước: đổi mức trễ khi qua trạm, và các cảnh báo (từ lúc – tới lúc).
+CREATE OR REPLACE FUNCTION vehicle_events(v text, t_from timestamptz, t_to timestamptz)
+RETURNS TABLE (luc text, trang_thai text, chi_tiet text) LANGUAGE sql STABLE AS $$
+  WITH w AS MATERIALIZED (SELECT * FROM view_window(t_from, t_to)),
+  p AS (SELECT s.passed_ts AS ts, delay_status(s.delay_sec) AS st, lag(delay_status(s.delay_sec)) OVER (ORDER BY s.passed_ts, s.stop_sequence) AS truoc,
+               s.delay_sec, coalesce(g.stop_name, s.stop_id) AS stop
+        FROM w, stop_passage s LEFT JOIN gtfs_stop g USING (stop_id)
+        WHERE v <> '' AND s.vehicle_id = v AND NOT s.first_sight AND s.passed_ts BETWEEN w.t0 AND w.t1
+          AND s.scheduled_ts BETWEEN w.t0 - INTERVAL '6 hours' AND w.t1 + INTERVAL '6 hours'),
+  e AS (
+    SELECT ts, NULL::timestamptz AS den, status_label(st) AS ten,
+           format('%s tại %s, trễ %s phút', CASE WHEN truoc IS NULL THEN 'Lượt đầu trong ngày' ELSE 'Trước đó: ' || status_label(truoc) || '. Đổi' END,
+                  stop, phut(delay_sec)) AS ct, false AS mo
+    FROM p WHERE truoc IS DISTINCT FROM st
+    UNION ALL
+    SELECT a.started_at, CASE WHEN a.ended_at <= w.t1 THEN a.ended_at END,
+           CASE a.kind WHEN 'vehicle_late' THEN 'Trễ bất thường' WHEN 'stationary' THEN 'Đứng yên' ELSE 'Mất kết nối' END,
+           CASE WHEN coalesce(a.ended_at, a.updated_at) <= w.t1 THEN a.detail END, coalesce(a.ended_at, 'infinity') > w.t1
+    FROM w, alert a WHERE v <> '' AND a.vehicle_id = v AND a.started_at BETWEEN w.t0 AND w.t1)
+  SELECT to_char(ts AT TIME ZONE 'America/New_York', 'HH24:MI') || CASE WHEN den IS NOT NULL THEN '–' || to_char(den AT TIME ZONE 'America/New_York', 'HH24:MI')
+                                                                       WHEN mo THEN ' – nay' ELSE '' END, ten, ct
+  FROM e ORDER BY ts DESC $$;

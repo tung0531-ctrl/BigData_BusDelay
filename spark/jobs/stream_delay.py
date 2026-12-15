@@ -130,9 +130,12 @@ stop_times = (L.active_stop_times(spark, gtfs, dates)
               .sortWithinPartitions("trip_id", "stop_sequence").cache())
 print(f"Lịch chạy: {gtfs}, ngày {dates}, {stop_times.count()} dòng giờ dừng của xe buýt")
 # Trạm cuối mỗi chuyến: cảnh báo đứng yên/mất tín hiệu bỏ qua xe đã về bến cuối (refresh_alerts)
-(stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"))
+(stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"),
+                                   F.max_by("sched_stop_id", F.col("stop_sequence").cast("int")).alias("stop_id"),
+                                   F.max_by("arrival_sec", F.col("stop_sequence").cast("int")).cast("int").alias("arrival_sec"))
  .write.mode("overwrite").option("truncate", "true")
  .jdbc(JDBC, "trip_last_stop", properties={"user": USER, "password": PASSWORD, "driver": "org.postgresql.Driver"}))
+call("SELECT remember_terminals()")
 # Tên trạm: hiển thị trạm vừa qua / trạm kế tiếp trong khung thông tin trên bản đồ
 (spark.read.parquet(f"{gtfs}/stops").select("stop_id", "stop_name")
  .write.mode("overwrite").option("truncate", "true")

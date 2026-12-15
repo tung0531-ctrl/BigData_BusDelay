@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS stop_passage (
 SELECT create_hypertable('stop_passage', by_range('scheduled_ts', INTERVAL '1 day'), if_not_exists => TRUE);
 CREATE INDEX IF NOT EXISTS stop_passage_trip ON stop_passage (trip_id, passed_ts DESC);
 CREATE INDEX IF NOT EXISTS stop_passage_passed ON stop_passage (passed_ts DESC);
+CREATE INDEX IF NOT EXISTS stop_passage_vehicle ON stop_passage (vehicle_id, passed_ts DESC);  -- lịch sử hành trình một xe
 SELECT add_retention_policy('stop_passage', INTERVAL '4 weeks', if_not_exists => TRUE);
 CREATE TABLE IF NOT EXISTS stg_stop_passage (LIKE stop_passage);
 -- first_sight (15/12): lần đầu thấy lại xe sau hơn 2 phút không có vị trí (bộ thu/stream bị ngắt, xe mới bật máy): trạm vừa qua
@@ -157,6 +158,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS alert_open_one ON alert (kind, subject) WHERE 
 CREATE INDEX IF NOT EXISTS alert_started ON alert (started_at DESC);
 -- Trạm cuối của mỗi chuyến trong lịch đang dùng; Spark Streaming ghi đè lúc khởi động.
 CREATE TABLE IF NOT EXISTS trip_last_stop (trip_id text PRIMARY KEY, last_stop_sequence integer);
+-- Trạm cuối của MỌI chuyến từng nạp (trip_last_stop chỉ có các ngày đang chạy): để ghi chú "Bến cuối" trong lịch sử hành trình.
+-- Spark (stream, tính bù) gọi remember_terminals() sau khi ghi trip_last_stop.
+-- stop_id, arrival_sec: trạm và giờ đến theo lịch ở bến cuối (số giây từ nửa đêm ngày khai thác, có thể > 86400).
+CREATE TABLE IF NOT EXISTS trip_terminal (trip_id text PRIMARY KEY, last_stop_sequence integer);
+ALTER TABLE trip_last_stop ADD COLUMN IF NOT EXISTS stop_id text, ADD COLUMN IF NOT EXISTS arrival_sec integer;
+ALTER TABLE trip_terminal ADD COLUMN IF NOT EXISTS stop_id text, ADD COLUMN IF NOT EXISTS arrival_sec integer;
+CREATE OR REPLACE FUNCTION remember_terminals() RETURNS void LANGUAGE sql AS $$
+  INSERT INTO trip_terminal (trip_id, last_stop_sequence, stop_id, arrival_sec)
+  SELECT trip_id, last_stop_sequence, stop_id, arrival_sec FROM trip_last_stop WHERE stop_id IS NOT NULL
+  ON CONFLICT (trip_id) DO UPDATE SET last_stop_sequence = EXCLUDED.last_stop_sequence, stop_id = EXCLUDED.stop_id, arrival_sec = EXCLUDED.arrival_sec
+  WHERE (trip_terminal.last_stop_sequence, trip_terminal.stop_id, trip_terminal.arrival_sec)
+        IS DISTINCT FROM (EXCLUDED.last_stop_sequence, EXCLUDED.stop_id, EXCLUDED.arrival_sec) $$;
+SELECT remember_terminals();
 -- Điều kiện đang đúng nhưng chưa đủ thời gian giữ (xe trễ nghiêm trọng cần liên tục 3 phút)
 CREATE TABLE IF NOT EXISTS alert_candidate (
   kind text, subject text, first_seen timestamptz, last_seen timestamptz, PRIMARY KEY (kind, subject));

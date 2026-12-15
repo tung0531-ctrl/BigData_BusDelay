@@ -217,8 +217,11 @@ def main():
                 upsert(L.route_minute(delays), "route_delay_1m", L.ROUTE_COLS, ["route_id", "bucket"], update=True)
                 delays.unpersist()
             # trạm cuối các chuyến của những ngày này: cảnh báo đứng yên/mất tín hiệu cần (stream ghi lại khi khởi động)
-            (stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"))
+            (stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"),
+                                               F.max_by("sched_stop_id", F.col("stop_sequence").cast("int")).alias("stop_id"),
+                                               F.max_by("arrival_sec", F.col("stop_sequence").cast("int")).cast("int").alias("arrival_sec"))
              .write.mode("overwrite").option("truncate", "true").jdbc(JDBC, "trip_last_stop", properties=props))
+            execute("SELECT remember_terminals()")
             # đánh giá bù cảnh báo, ảnh chụp từ mốc trước tới đây rồi công bố mốc mới
             # (trừ 30 giây: có xe gửi vị trí chậm, nằm ở lần tải sau)
             execute(f"SELECT advance_ready(least('{span[1].isoformat()}+00'::timestamptz, now()) - INTERVAL '30 seconds')")
