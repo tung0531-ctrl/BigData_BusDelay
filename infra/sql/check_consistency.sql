@@ -69,6 +69,8 @@ SELECT 3, 'Không bỏ sót: xe đủ điều kiện ở 2 mốc liền nhau (>=
        count(*) FILTER (WHERE NOT coalesce(s.abnormal, false))
 FROM pairs i LEFT JOIN shown s ON s.m = i.m AND s.vehicle_id = i.vehicle_id
 WHERE (SELECT count(*) FROM mins q WHERE q.vehicle_id = i.vehicle_id AND q.t >= i.m - INTERVAL '4 minutes' AND q.t < i.m) = 4
+  -- còn đủ điều kiện sau mốc 30 giây: cảnh báo đánh giá mỗi ~20 giây, mốc rơi vào giữa hai lần ngay lúc hết điều kiện thì không tính
+  AND EXISTS (SELECT 1 FROM fleet_at(i.m + INTERVAL '30 seconds') f WHERE f.vehicle_id = i.vehicle_id AND f.is_late)
 UNION ALL
 SELECT 4, 'Bảng cảnh báo và dấu ! trên bản đồ là cùng danh sách xe', count(*), count(*) FILTER (WHERE a.subject IS NULL OR s.vehicle_id IS NULL)
 FROM (SELECT m, subject, kind FROM al WHERE kind IN ('vehicle_late', 'stationary', 'signal_lost')) a
