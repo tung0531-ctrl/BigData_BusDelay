@@ -145,7 +145,7 @@ order by 1"""},
 
 
 def stats_tables(pid, y, sel, note):
-    """3 bảng min/max/TB độ trễ (phút): theo xe, theo tuyến, theo khung giờ (giờ Boston)."""
+    """3 bảng cộng dồn min/max/TB độ trễ (phút): theo xe, theo tuyến, theo khung giờ (giờ Boston)."""
     cols = """round((avg(delay_sec) / 60)::numeric, 2) as "TB (phút)", round((min(delay_sec) / 60)::numeric, 1) as "Min (phút)",
        round((max(delay_sec) / 60)::numeric, 1) as "Max (phút)", count(*) as "Bản ghi\""""
     src = f"from delay_records({sel})"
@@ -235,7 +235,7 @@ from map_points({F_SEL}) order by ts"""
 FLAG_SQL = """select lat as latitude, lon as longitude, vehicle_id as "Xe", route_id as "Tuyến", alert as "Cảnh báo",
        detail as "Chi tiết" from map_flags('{k}', """ + F_SEL + ")"
 
-y_stats = 77
+y_stats = 66
 # Nhóm "Data toàn cục" ngay dưới bản đồ (yêu cầu 15/12): biểu đồ theo thời gian phóng to bằng con lăn (zoom_chart).
 # Biểu đồ các tuyến đang chọn: 7 ngày = khoảng phát lại; toàn mạng và cảnh báo: toàn bộ dữ liệu.
 TREND_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
@@ -441,7 +441,7 @@ select {ALERT_LABEL} as "Loại", route_id as "Tuyến", vehicle_id as "Xe",
 from open_alerts_at({NOW})
 order by array_position(array[{', '.join(f"'{k}'" for k, _, _ in ALERTS)}], kind), started_at""",
           desc="Tại giờ đang xem: các cảnh báo đang mở, điều kiện và số liệu tính lại đúng tại giờ đó nên khớp với bản đồ và bảng "
-               "đối chiếu bên dưới. Giờ Boston.",
+               "đối chiếu trong nhóm \"Thống kê độ trễ theo bộ lọc\". Giờ Boston.",
           options={"showHeader": True},
           fieldConfig={"defaults": {}, "overrides": [
               {"matcher": {"id": "byName", "options": "Loại"},
@@ -449,7 +449,10 @@ order by array_position(array[{', '.join(f"'{k}'" for k, _, _ in ALERTS)}], kind
                               {"id": "custom.cellOptions", "value": {"type": "color-background"}},
                               {"id": "custom.width", "value": 170}]},
               {"matcher": {"id": "byName", "options": "Chi tiết"}, "properties": [{"id": "custom.width", "value": 700}]}]}),
-    panel(14, "table", "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến", 0, 66, 24, 11, f"""
+    row(104, "Thống kê độ trễ theo bộ lọc", y_stats),
+    *stats_tables(120, y_stats + 1, F_SEL, "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. Lọc trạng thái theo "
+                                           "trạng thái tại thời điểm của từng bản ghi."),
+    panel(14, "table", "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến (tại giờ đang xem)", 0, y_stats + 11, 24, 11, f"""
 with {FLEET}, o as materialized (select * from open_alerts_at({NOW}) where kind = 'vehicle_late'),
 flt as (select pick(array[$route]::text[], '__none') as all_r, pick(array[$vehicle]::text[], '__none') as all_v),
 rt as (select distinct f.route_id from f, flt
@@ -482,11 +485,6 @@ order by lpad(regexp_replace(f.route_id, '\\D', '', 'g'), 4, '0'), f.route_id, f
                       "Trễ bất thường": {"color": "red", "index": 0}, "Đủ điều kiện, chờ đủ 3 phút": {"color": "orange", "index": 1}}}]}]},
               {"matcher": {"id": "byName", "options": "So với"}, "properties": [{"id": "custom.width", "value": 230}]},
               {"matcher": {"id": "byName", "options": "Tính vào TB tuyến"}, "properties": [{"id": "custom.width", "value": 190}]}]}),
-    row(103, "Thống kê độ trễ cộng dồn (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn) — tất cả xe, tuyến", y_stats),
-    *stats_tables(110, y_stats + 1, F_ALL, "Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc."),
-    row(104, "Thống kê độ trễ cộng dồn — theo bộ lọc đang chọn (tuyến, mã xe, trạng thái)", y_stats + 11),
-    *stats_tables(120, y_stats + 12, F_SEL, "Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái "
-                                            "tại thời điểm của từng bản ghi."),
     row(105, "So sánh độ trễ trung bình hiện tại với năm ngoái và trung bình các năm (phút; xanh = thấp hơn TB các năm, đỏ = cao hơn)", y_stats + 22),
     compare(130, "So sánh độ trễ trung bình: tổng hợp", 0, y_stats + 23, 8, "total", "Nhóm"),
     compare(131, "So sánh độ trễ trung bình theo tuyến", 8, y_stats + 23, 8, "route", "Tuyến"),

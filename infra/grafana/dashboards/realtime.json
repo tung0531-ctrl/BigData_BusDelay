@@ -875,7 +875,7 @@
    "id": 12,
    "type": "table",
    "title": "Cảnh báo đang mở",
-   "description": "Tại giờ đang xem: các cảnh báo đang mở, điều kiện và số liệu tính lại đúng tại giờ đó nên khớp với bản đồ và bảng đối chiếu bên dưới. Giờ Boston.",
+   "description": "Tại giờ đang xem: các cảnh báo đang mở, điều kiện và số liệu tính lại đúng tại giờ đó nên khớp với bản đồ và bảng đối chiếu trong nhóm \"Thống kê độ trễ theo bộ lọc\". Giờ Boston.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -965,9 +965,262 @@
    }
   },
   {
+   "id": 104,
+   "type": "row",
+   "title": "Thống kê độ trễ theo bộ lọc",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 66,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 120,
+   "type": "table",
+   "title": "Thống kê độ trễ theo xe",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. Lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 67,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select vehicle_id as \"Xe\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", string_agg(distinct route_id, ', ') as \"Tuyến\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by vehicle_id order by \"TB (phút)\" desc"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 121,
+   "type": "table",
+   "title": "Thống kê độ trễ theo tuyến",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. Lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 67,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select route_id as \"Tuyến\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by route_id order by \"TB (phút)\" desc"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 122,
+   "type": "table",
+   "title": "Thống kê độ trễ theo khung giờ (giờ Boston)",
+   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. Lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 67,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by local_hour order by local_hour"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "TB (phút)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": -5
+          },
+          {
+           "color": "orange",
+           "value": 5
+          },
+          {
+           "color": "red",
+           "value": 10
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
    "id": 14,
    "type": "table",
-   "title": "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến",
+   "title": "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến (tại giờ đang xem)",
    "description": "Để kiểm tra chéo. Bộ lọc Tuyến/Mã xe để All: hiện mọi xe của các tuyến đang có xe trễ bất thường; chọn tuyến hoặc xe: hiện mọi xe của tuyến đó. Trễ bất thường = trễ trên 10 phút VÀ hơn mức so sánh từ 15 phút, liên tục 3 phút. Mức so sánh: TB các xe KHÁC cùng tuyến có số đo (không gồm chính xe đó); dưới 2 xe khác thì dùng mức thường lệ các năm. Xe mất kết nối không tính.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
@@ -975,7 +1228,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 66,
+    "y": 77,
     "w": 24,
     "h": 11
    },
@@ -1062,519 +1315,13 @@
    }
   },
   {
-   "id": 103,
-   "type": "row",
-   "title": "Thống kê độ trễ cộng dồn (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn) — tất cả xe, tuyến",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 77,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 110,
-   "type": "table",
-   "title": "Thống kê độ trễ theo xe",
-   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 78,
-    "w": 8,
-    "h": 10
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select vehicle_id as \"Xe\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", string_agg(distinct route_id, ', ') as \"Tuyến\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all']) group by vehicle_id order by \"TB (phút)\" desc"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "minWidth": 50
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "TB (phút)"
-      },
-      "properties": [
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background",
-         "mode": "basic"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
-          {
-           "color": "blue",
-           "value": null
-          },
-          {
-           "color": "green",
-           "value": -5
-          },
-          {
-           "color": "orange",
-           "value": 5
-          },
-          {
-           "color": "red",
-           "value": 10
-          }
-         ]
-        }
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 111,
-   "type": "table",
-   "title": "Thống kê độ trễ theo tuyến",
-   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 78,
-    "w": 8,
-    "h": 10
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select route_id as \"Tuyến\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all']) group by route_id order by \"TB (phút)\" desc"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "minWidth": 50
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "TB (phút)"
-      },
-      "properties": [
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background",
-         "mode": "basic"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
-          {
-           "color": "blue",
-           "value": null
-          },
-          {
-           "color": "green",
-           "value": -5
-          },
-          {
-           "color": "orange",
-           "value": 5
-          },
-          {
-           "color": "red",
-           "value": 10
-          }
-         ]
-        }
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 112,
-   "type": "table",
-   "title": "Thống kê độ trễ theo khung giờ (giờ Boston)",
-   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Bảng này tính cho mọi đối tượng, kể cả không được chọn trong bộ lọc.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 78,
-    "w": 8,
-    "h": 10
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array['__all'], array['__all'], array['__all']) group by local_hour order by local_hour"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "minWidth": 50
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "TB (phút)"
-      },
-      "properties": [
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background",
-         "mode": "basic"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
-          {
-           "color": "blue",
-           "value": null
-          },
-          {
-           "color": "green",
-           "value": -5
-          },
-          {
-           "color": "orange",
-           "value": 5
-          },
-          {
-           "color": "red",
-           "value": 10
-          }
-         ]
-        }
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 104,
-   "type": "row",
-   "title": "Thống kê độ trễ cộng dồn — theo bộ lọc đang chọn (tuyến, mã xe, trạng thái)",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 88,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 120,
-   "type": "table",
-   "title": "Thống kê độ trễ theo xe",
-   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 89,
-    "w": 8,
-    "h": 10
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select vehicle_id as \"Xe\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", string_agg(distinct route_id, ', ') as \"Tuyến\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by vehicle_id order by \"TB (phút)\" desc"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "minWidth": 50
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "TB (phút)"
-      },
-      "properties": [
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background",
-         "mode": "basic"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
-          {
-           "color": "blue",
-           "value": null
-          },
-          {
-           "color": "green",
-           "value": -5
-          },
-          {
-           "color": "orange",
-           "value": 5
-          },
-          {
-           "color": "red",
-           "value": 10
-          }
-         ]
-        }
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 121,
-   "type": "table",
-   "title": "Thống kê độ trễ theo tuyến",
-   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 89,
-    "w": 8,
-    "h": 10
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select route_id as \"Tuyến\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by route_id order by \"TB (phút)\" desc"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "minWidth": 50
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "TB (phút)"
-      },
-      "properties": [
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background",
-         "mode": "basic"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
-          {
-           "color": "blue",
-           "value": null
-          },
-          {
-           "color": "green",
-           "value": -5
-          },
-          {
-           "color": "orange",
-           "value": 5
-          },
-          {
-           "color": "red",
-           "value": 10
-          }
-         ]
-        }
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 122,
-   "type": "table",
-   "title": "Thống kê độ trễ theo khung giờ (giờ Boston)",
-   "description": "Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). Chỉ các đối tượng đang chọn trong bộ lọc; lọc trạng thái theo trạng thái tại thời điểm của từng bản ghi.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "timescaledb"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 89,
-    "w": 8,
-    "h": 10
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "timescaledb"
-     },
-     "format": "table",
-     "rawQuery": true,
-     "editorMode": "code",
-     "rawSql": "select to_char(local_hour, 'DD/MM HH24\"h\"') as \"Khung giờ\", round((avg(delay_sec) / 60)::numeric, 2) as \"TB (phút)\", round((min(delay_sec) / 60)::numeric, 1) as \"Min (phút)\",\n       round((max(delay_sec) / 60)::numeric, 1) as \"Max (phút)\", count(*) as \"Bản ghi\", count(distinct vehicle_id) as \"Số xe\"\nfrom delay_records(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) group by local_hour order by local_hour"
-    }
-   ],
-   "options": {
-    "showHeader": true
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "minWidth": 50
-     }
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "TB (phút)"
-      },
-      "properties": [
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background",
-         "mode": "basic"
-        }
-       },
-       {
-        "id": "thresholds",
-        "value": {
-         "mode": "absolute",
-         "steps": [
-          {
-           "color": "blue",
-           "value": null
-          },
-          {
-           "color": "green",
-           "value": -5
-          },
-          {
-           "color": "orange",
-           "value": 5
-          },
-          {
-           "color": "red",
-           "value": 10
-          }
-         ]
-        }
-       }
-      ]
-     }
-    ]
-   }
-  },
-  {
    "id": 105,
    "type": "row",
    "title": "So sánh độ trễ trung bình hiện tại với năm ngoái và trung bình các năm (phút; xanh = thấp hơn TB các năm, đỏ = cao hơn)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 99,
+    "y": 88,
     "w": 24,
     "h": 1
    },
@@ -1591,7 +1338,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 100,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1668,7 +1415,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 100,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1757,7 +1504,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 100,
+    "y": 89,
     "w": 8,
     "h": 10
    },
