@@ -7,7 +7,7 @@ stream (bus.ps1 stream on) hoặc riêng (bus.ps1 catchup).
 - Chia theo giờ dữ liệu, mỗi phần tối đa CHUNK_HOURS giờ: giải nén các khối gzip đã ghi xong ra đĩa tạm rồi Spark
   (chạy local trong pod) tính giống stream (delay_logic): vị trí xe, lượt qua trạm + độ trễ thực tế, dự đoán trạm kế
   tiếp, độ trễ theo tuyến từng phút; lịch chạy = phiên bản có hiệu lực cho các ngày đó (bộ thu giữ ZIP mỗi bản mới,
-  gtfs_load.py sync nạp vào MinIO); rồi đánh giá cảnh báo theo từng phút (refresh_alerts_range).
+  gtfs_load.py sync nạp vào MinIO); rồi đánh giá cảnh báo theo từng phút và công bố mốc dữ liệu đã đủ (advance_ready).
 - Xong mỗi phần thì lưu vị trí mới vào offsets.json: dừng giữa chừng thì lần sau chạy tiếp; bật stream thì forwarder
   chỉ gửi phần thu sau đó. Ghi bằng upsert nên tính lại một phần không sinh dòng trùng.
 - In tiến độ "[tiến độ] ..." kèm thời gian còn lại ước lượng; bus.sh hiện các dòng này ra màn hình.
@@ -57,22 +57,44 @@ def save_state(st, path=STATE):
     os.replace(tmp, path)
 
 
-def pending(root, st):
-    """Phần chưa gửi Kafka: [(giờ 'YYYY-MM-DD/HH' UTC, nguồn, đường dẫn tương đối, từ byte, tới byte)], theo thời gian."""
-    out, done = [], set(st["done_days"])
+def pending(root, st, since=None):
+    """Phần cần tính: [(giờ 'YYYY-MM-DD/HH' UTC, nguồn, đường dẫn tương đối, từ byte, tới byte)], theo thời gian: phần chưa gửi
+    Kafka, cộng phần đã gửi từ giờ của `since` (mốc dữ liệu đã đủ): có thể stream đã nhận nhưng chưa xử lý xong lúc bị tắt.
+    Không có gì mới chưa gửi thì trả về rỗng."""
+    out, done, fresh = [], set(st["done_days"]), False
+    again = since.strftime("%Y-%m-%d/%H") if since else "9999"
     for source in SOURCES:
         base = os.path.join(root, "raw", source)
         if not os.path.isdir(base):
             continue
         for day in sorted(os.listdir(base)):
-            if f"{source}/{day}" in done:
+            if f"{source}/{day}" in done and day < again[:10]:
                 continue
             for name in sorted(os.listdir(os.path.join(base, day))):
-                rel = f"raw/{source}/{day}/{name}"
-                size, start = os.path.getsize(os.path.join(root, rel)), st["offsets"].get(rel, 0)
+                rel, hour = f"raw/{source}/{day}/{name}", f"{day}/{name[:2]}"
+                size = os.path.getsize(os.path.join(root, rel))
+                start = size if f"{source}/{day}" in done else st["offsets"].get(rel, 0)
+                fresh = fresh or size > start
+                if hour >= again:
+                    start = 0
                 if size > start:
-                    out.append((f"{day}/{name[:2]}", source, rel, start, size))
-    return sorted(out)
+                    out.append((hour, source, rel, start, size))
+    return sorted(out) if fresh else []
+
+
+def newer(lines, since):
+    """Bỏ các dòng tải trước `since` 2 phút (file giờ đó đọc lại từ đầu). Dòng bắt đầu bằng {"fetched_at":<giây>,"""
+    if since is None:
+        return lines
+    cut, mark = since.timestamp() - 120, b'{"fetched_at":'
+
+    def old(x):
+        end = x.find(b",")
+        try:
+            return x.startswith(mark) and float(x[len(mark):end]) < cut
+        except ValueError:
+            return False   # dòng lạ: giữ lại, parse_raw sẽ xử lý
+    return [x for x in lines if not old(x)]
 
 
 def chunks(items, hours=CHUNK_HOURS):
@@ -136,8 +158,10 @@ def main():
         df.select(*cols).write.mode("overwrite").option("truncate", "true").jdbc(JDBC, f"stg_{table}", properties=props)
         execute(sql)
 
+    ready = (spark.read.jdbc(JDBC, "(SELECT ready_ts FROM stream_progress) x", properties=props).first() or [None])[0]
+    ready = ready.replace(tzinfo=timezone.utc) if ready else None   # phiên Spark dùng UTC
     st = load_state()
-    items = pending(ROOT, st)
+    items = pending(ROOT, st, ready)
     if not items:
         print("[tiến độ] Không có dữ liệu cần tính bù: mọi dữ liệu bộ thu đã được xử lý.")
         print("[xong]")
@@ -157,7 +181,7 @@ def main():
     if not tags:
         raise RuntimeError("Chưa có lịch chạy GTFS trong MinIO: chạy gtfs_load.py sync trước")
 
-    t0, done, last_alert = time.time(), 0, None
+    t0, done = time.time(), 0
     for i, part in enumerate(parts, 1):
         tmp = tempfile.mkdtemp(dir="/tmp")
         new_off, n_lines = {}, 0
@@ -165,6 +189,7 @@ def main():
             with open(os.path.join(ROOT, rel), "rb") as f:
                 f.seek(a)
                 lines, used = complete_lines(f.read(b - a))
+            lines = newer(lines, ready)
             if lines:
                 os.makedirs(os.path.join(tmp, source), exist_ok=True)
                 with open(os.path.join(tmp, source, rel.replace("/", "_") + ".jsonl"), "wb") as f:
@@ -194,9 +219,9 @@ def main():
             # trạm cuối các chuyến của những ngày này: cảnh báo đứng yên/mất tín hiệu cần (stream ghi lại khi khởi động)
             (stop_times.groupBy("trip_id").agg(F.max(F.col("stop_sequence").cast("int")).alias("last_stop_sequence"))
              .write.mode("overwrite").option("truncate", "true").jdbc(JDBC, "trip_last_stop", properties=props))
-            a = span[0] if last_alert is None else max(span[0], last_alert + timedelta(minutes=1))
-            execute(f"SELECT refresh_alerts_range('{a.isoformat()}+00', '{span[1].isoformat()}+00')")
-            last_alert = span[1]
+            # đánh giá bù cảnh báo, ảnh chụp từ mốc trước tới đây rồi công bố mốc mới
+            # (trừ 30 giây: có xe gửi vị trí chậm, nằm ở lần tải sau)
+            execute(f"SELECT advance_ready(least('{span[1].isoformat()}+00'::timestamptz, now()) - INTERVAL '30 seconds')")
             stop_times.unpersist()
         if pos is not None:
             pos.unpersist()

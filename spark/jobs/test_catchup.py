@@ -31,6 +31,25 @@ class CatchupTest(unittest.TestCase):
                              [("2026-12-14/14", "trip_updates", 0, len(gzip.compress(b"t\n"))),
                               ("2026-12-14/15", "vehicle_positions", first, size)])
 
+    def test_pending_rereads_from_ready_hour_only_when_there_is_new_data(self):
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as root:
+            old = write(root, "raw/vehicle_positions/2026-12-14/13.jsonl.gz", b"a\n")
+            sent = write(root, "raw/vehicle_positions/2026-12-14/14.jsonl.gz", b"b\n")
+            st = {"offsets": {"raw/vehicle_positions/2026-12-14/13.jsonl.gz": old,
+                              "raw/vehicle_positions/2026-12-14/14.jsonl.gz": sent}, "done_days": []}
+            ready = datetime(2026, 12, 14, 14, 50, tzinfo=timezone.utc)
+            self.assertEqual(c.pending(root, st, ready), [])
+            new = write(root, "raw/vehicle_positions/2026-12-14/15.jsonl.gz", b"c\n")
+            self.assertEqual([(h, a, b) for h, _, _, a, b in c.pending(root, st, ready)],
+                             [("2026-12-14/14", 0, sent), ("2026-12-14/15", 0, new)])
+
+    def test_newer_drops_lines_fetched_before_ready(self):
+        from datetime import datetime, timezone
+        ready = datetime.fromtimestamp(1000, timezone.utc)
+        keep = [b'{"fetched_at":880.0,"x":1}', b'{"fetched_at":1200.5,"x":1}', b"dong la"]
+        self.assertEqual(c.newer([b'{"fetched_at":879.9,"x":1}'] + keep, ready), keep)
+
     def test_complete_lines_stops_before_half_written_block(self):
         whole = gzip.compress(b"a\nb\n")
         lines, used = c.complete_lines(whole + gzip.compress(b"c\n")[:5])

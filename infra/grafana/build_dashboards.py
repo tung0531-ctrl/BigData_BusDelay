@@ -96,7 +96,7 @@ CODE_FIELD = {  # status_code(): 0 sớm, 1 đúng giờ, 2 trễ nhẹ, 3 trễ
         {"color": "red", "value": 3}, {"color": "#8e8e8e", "value": 4}, {"color": "#f2f2f2", "value": 5}]},
     "color": {"mode": "thresholds"},
 }
-RT_DESC = ("Ô \"Phát lại từ\" = Trực tiếp: vị trí hiện tại, thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = "
+RT_DESC = ("Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = "
            "phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); "
            "thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi "
            "tốc độ thì phát lại từ đầu mốc.")
@@ -241,7 +241,8 @@ y_stats = 77
 TREND_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
        max(delay_sec) / 60.0 as "Trễ lớn nhất (phút)", count(distinct trip_id) as "Số chuyến"
 from stop_passage
-where pick(array[$route]::text[], route_id) and passed_ts > now() - interval '7 days'
+where pick(array[$route]::text[], route_id) and passed_ts > now() - interval '7 days' and not first_sight
+  and passed_ts < time_bucket('5 minutes', data_clock())  -- chỉ khung 5 phút đã đủ dữ liệu
   and scheduled_ts > now() - interval '7 days 6 hours'
 group by 1 order by 1"""
 ZOOM_JS = r"""
@@ -320,7 +321,7 @@ GLOBAL_NOTE = (" Con lăn để phóng to/thu nhỏ, kéo để dời, thanh tr�
                "Giờ Boston.")
 NET_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
        100.0 * avg((delay_sec > 300)::int) as "% lượt qua trạm trễ trên 5 phút"
-from stop_passage group by 1 order by 1"""
+from stop_passage where not first_sight and passed_ts < time_bucket('5 minutes', data_clock()) group by 1 order by 1"""
 # Cấu thành tổng số xe (15/12): bảng status_snapshot (ảnh chụp mỗi 5 phút, record_status_snapshot trong dashboard.sql),
 # mỗi xe một trạng thái theo ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > mức trễ
 MIX = [("early", "#5794F2"), ("on_time", "#73BF69"), ("late", "#FF9830"), ("severe", "#F2495C"), ("abnormal", "#C4162A"),
@@ -337,7 +338,7 @@ LEGEND = ('<div style="text-align:center;font-size:15px">' + " &nbsp;·&nbsp; ".
         ("<b style=\"font-size:19px\">!</b>", "#F2495C", "Trễ bất thường"), ("<b style=\"font-size:19px\">!</b>", "#FADE2A", "Đứng yên")]) + "</div>")
 realtime_panels = [
     panel(100, "stat", "Chế độ xem", 0, 0, 6, 4, f"""
-select case when live then 'Trực tiếp' || case when ${{play}} > 0 then ' (đã phát tới hiện tại)' else '' end
+select case when live then live_label() || case when ${{play}} > 0 then ' (đã phát tới hiện tại)' else '' end
             else 'Phát lại ${{speed}}x · đang ở ' || to_char(t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') end as "Chế độ"
 from view_window({WIN})""", desc=RT_DESC,
           options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^Chế độ$/", "values": False},

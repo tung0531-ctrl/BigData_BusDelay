@@ -125,7 +125,7 @@
    "id": 100,
    "type": "stat",
    "title": "Chế độ xem",
-   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí hiện tại, thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc.",
+   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -146,7 +146,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select case when live then 'Trực tiếp' || case when ${play} > 0 then ' (đã phát tới hiện tại)' else '' end\n            else 'Phát lại ${speed}x · đang ở ' || to_char(t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') end as \"Chế độ\"\nfrom view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
+     "rawSql": "select case when live then live_label() || case when ${play} > 0 then ' (đã phát tới hiện tại)' else '' end\n            else 'Phát lại ${speed}x · đang ở ' || to_char(t1 at time zone 'America/New_York', 'DD/MM HH24:MI:SS') end as \"Chế độ\"\nfrom view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))"
     }
    ],
    "options": {
@@ -367,7 +367,7 @@
    "id": 102,
    "type": "geomap",
    "title": "Bản đồ xe buýt",
-   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí hiện tại, thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. Dữ liệu vị trí chi tiết giữ 4 tuần.",
+   "description": "Ô \"Phát lại từ\" = Trực tiếp: vị trí tại mốc dữ liệu đã đủ (chậm hơn bây giờ ~1–2 phút; lúc mới bật stream thì đứng ở mốc cũ tới khi đuổi kịp, để không có số liệu nửa vời), thống kê từ 0h hôm nay (giờ Boston). Chọn một mốc (giờ Boston) = phát lại: bản đồ hiện vị trí các xe tại giờ đang phát, giờ phát tự chạy theo tốc độ đã chọn (làm mới mỗi 10 giây); thống kê tính từ mốc đó tới giờ đang phát. Đuổi kịp hiện tại thì tự thành trực tiếp. Tải lại trang hoặc đổi tốc độ thì phát lại từ đầu mốc. Mỗi xe một điểm, tô màu theo trạng thái; điểm trắng là vị trí cuối của xe đang mất kết nối. Dữ liệu vị trí chi tiết giữ 4 tuần.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -621,7 +621,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       max(delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", count(distinct trip_id) as \"Số chuyến\"\nfrom stop_passage\nwhere pick(array[$route]::text[], route_id) and passed_ts > now() - interval '7 days'\n  and scheduled_ts > now() - interval '7 days 6 hours'\ngroup by 1 order by 1"
+     "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       max(delay_sec) / 60.0 as \"Trễ lớn nhất (phút)\", count(distinct trip_id) as \"Số chuyến\"\nfrom stop_passage\nwhere pick(array[$route]::text[], route_id) and passed_ts > now() - interval '7 days' and not first_sight\n  and passed_ts < time_bucket('5 minutes', data_clock())  -- chỉ khung 5 phút đã đủ dữ liệu\n  and scheduled_ts > now() - interval '7 days 6 hours'\ngroup by 1 order by 1"
     },
     {
      "refId": "B",
@@ -674,7 +674,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       100.0 * avg((delay_sec > 300)::int) as \"% lượt qua trạm trễ trên 5 phút\"\nfrom stop_passage group by 1 order by 1"
+     "rawSql": "select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as \"Trễ TB (phút)\",\n       100.0 * avg((delay_sec > 300)::int) as \"% lượt qua trạm trễ trên 5 phút\"\nfrom stop_passage where not first_sight and passed_ts < time_bucket('5 minutes', data_clock()) group by 1 order by 1"
     },
     {
      "refId": "B",

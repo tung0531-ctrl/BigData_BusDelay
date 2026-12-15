@@ -30,14 +30,27 @@ CREATE OR REPLACE FUNCTION had_alert(v text, k text, t timestamptz) RETURNS bool
   SELECT EXISTS (SELECT 1 FROM alert a WHERE a.vehicle_id = v AND a.kind = k AND a.started_at <= t
                  AND coalesce(a.ended_at, a.updated_at) >= t) $$;
 
--- Cửa sổ quan sát. Mốc kết thúc ~ bây giờ = xem trực tiếp: bản đồ hiện vị trí hiện tại, thống kê tính từ 0h hôm nay
+-- Giờ của màn hình trực tiếp = mốc "dữ liệu đã đủ" (stream_progress), chậm hơn bây giờ ~1–1,5 phút; lúc stream đang đuổi kịp thì
+-- đứng lại ở mốc cuối đã đủ. Mốc cũ hơn 30 phút (stream tắt): dùng bây giờ, bản đồ trống như trước.
+CREATE OR REPLACE FUNCTION data_clock() RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT least(ready_ts, now()) FROM stream_progress WHERE id = 1 AND ready_ts > now() - INTERVAL '30 minutes'), now()) $$;
+
+-- Câu cho khung "Chế độ xem" khi xem trực tiếp
+CREATE OR REPLACE FUNCTION live_label() RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN ready_ts IS NULL THEN 'Trực tiếp · chưa có dữ liệu'
+    WHEN ready_ts > now() - INTERVAL '3 minutes' THEN 'Trực tiếp · ' || to_char(ready_ts AT TIME ZONE 'America/New_York', 'DD/MM HH24:MI:SS')
+    WHEN ready_ts > now() - INTERVAL '30 minutes' THEN 'Đang đuổi kịp · dữ liệu đủ tới ' || to_char(ready_ts AT TIME ZONE 'America/New_York', 'HH24:MI')
+    ELSE 'Không có dữ liệu mới · đủ tới ' || to_char(ready_ts AT TIME ZONE 'America/New_York', 'DD/MM HH24:MI') END
+  FROM (SELECT max(ready_ts) AS ready_ts FROM stream_progress) x $$;
+
+-- Cửa sổ quan sát. Mốc kết thúc tới/vượt data_clock = xem trực tiếp: bản đồ hiện tại data_clock, thống kê tính từ 0h hôm nay
 -- (giờ Boston). Ngược lại = phát lại: [t_from = mốc bắt đầu, t_to = giờ đang phát (play_clock)].
 CREATE OR REPLACE FUNCTION view_window(t_from timestamptz, t_to timestamptz)
 RETURNS TABLE (live boolean, t0 timestamptz, t1 timestamptz) LANGUAGE sql STABLE AS $$
   SELECT l,
-         CASE WHEN l THEN date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York' ELSE t_from END,
-         CASE WHEN l THEN now() ELSE t_to END
-  FROM (SELECT t_to > now() - INTERVAL '1 minute' AS l) x $$;
+         CASE WHEN l THEN date_trunc('day', c AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York' ELSE t_from END,
+         CASE WHEN l THEN c ELSE t_to END
+  FROM (SELECT c, t_to >= c AS l FROM (SELECT data_clock() AS c) y) x $$;
 
 -- Giờ đang phát khi phát lại (quyết định 14/12 tối): p = mốc bắt đầu (epoch giây; 0 = xem trực tiếp), s = lúc bắt đầu
 -- phát (epoch, biến ẩn Grafana tính khi tải trang/đổi mốc/đổi tốc độ), k = tốc độ. Đuổi kịp hiện tại thì thành trực tiếp.
@@ -55,7 +68,7 @@ CREATE OR REPLACE FUNCTION trip_passage(trip text, at timestamptz)
 RETURNS TABLE (delay_sec integer, stop_id text, passed_ts timestamptz) LANGUAGE sql STABLE AS $$
   SELECT s.delay_sec, s.stop_id, s.passed_ts FROM stop_passage s
   WHERE s.trip_id = trip AND s.passed_ts <= at AND s.passed_ts > at - INTERVAL '3 hours'
-    AND s.scheduled_ts > at - INTERVAL '8 hours'
+    AND s.scheduled_ts > at - INTERVAL '8 hours' AND NOT s.first_sight
   ORDER BY s.passed_ts DESC LIMIT 1 $$;
 
 -- Trạng thái theo độ trễ thực tế; chuyến chưa qua trạm nào = Đúng giờ (quyết định 14/12: trục trặc đã có cảnh báo đứng
@@ -145,8 +158,8 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
 CREATE FUNCTION open_alerts_at(c timestamptz)
 RETURNS TABLE (kind text, subject text, route_id text, vehicle_id text, trip_id text, started_at timestamptz, detail text)
 LANGUAGE sql STABLE AS $$
-WITH a AS (SELECT * FROM alert x WHERE x.started_at <= c
-             AND ((x.ended_at IS NULL AND x.updated_at > c - INTERVAL '5 minutes') OR x.ended_at >= c)),
+-- updated_at = lần cuối điều kiện còn đúng, cũng là ended_at khi đóng: trước và sau khi đóng đều ra cùng kết quả
+WITH a AS (SELECT * FROM alert x WHERE x.started_at <= c AND coalesce(x.ended_at, x.updated_at) >= c),
 f AS MATERIALIZED (SELECT * FROM fleet_at(c))
 SELECT a.kind, a.subject, f.route_id, f.vehicle_id, f.trip_id, a.started_at,
        compare_note(f.delay_sec, f.ref_kind, f.n_other, f.ref_sec)
@@ -182,12 +195,14 @@ $$;
 -- sửa 15/12: trước đó hay hiện trạm xe đã qua và "0 phút").
 DROP FUNCTION IF EXISTS map_flags(text, timestamptz, timestamptz, text[], text[], text[]);
 DROP FUNCTION IF EXISTS map_points(timestamptz, timestamptz, text[], text[], text[]);
-CREATE FUNCTION map_points(t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
+DROP FUNCTION IF EXISTS map_points_at(timestamptz, text[], text[], text[]);
+-- map_points_at: tại ĐÚNG giờ at_c (ảnh chụp 5 phút dùng); map_points: tại giờ màn hình đang xem (view_window).
+CREATE FUNCTION map_points_at(at_c timestamptz, routes text[], vehicles text[], statuses text[])
 RETURNS TABLE (ts timestamptz, lat double precision, lon double precision, vehicle_id text, route_id text,
                delay_min numeric, status text, abnormal boolean, stationary boolean,
                passed_stop text, passed_at timestamptz, next_stop text, next_eta timestamptz, at_ts timestamptz, note text)
 LANGUAGE sql STABLE AS $$
-WITH w AS (SELECT live, t1 AS c FROM view_window(t_from, t_to)),
+WITH w AS (SELECT at_c AS c),
 act AS MATERIALIZED (SELECT a.vehicle_id, a.kind FROM w, open_alerts_at(w.c) a WHERE a.vehicle_id IS NOT NULL),
 cur AS MATERIALIZED (SELECT f.* FROM w, fleet_at(w.c) f),
 lost AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
@@ -198,7 +213,7 @@ pts AS (
   -- chuyến chưa qua trạm nào: có trong lịch đang nạp (trip_last_stop) = Đúng giờ; không có = Không rõ khi lịch đó còn phủ
   -- giờ đang xem (trực tiếp hoặc trong 1 ngày qua); ngày cũ hơn không còn lịch để so nên coi là Đúng giờ
   SELECT c.ts, c.lat, c.lon, c.vehicle_id, c.route_id, c.delay_sec,
-         CASE WHEN c.delay_sec IS NOT NULL OR w.live OR w.c > now() - INTERVAL '1 day' THEN passage_status(c.delay_sec, c.trip_id)
+         CASE WHEN c.delay_sec IS NOT NULL OR w.c > now() - INTERVAL '1 day' THEN passage_status(c.delay_sec, c.trip_id)
               WHEN c.trip_id IS NOT NULL THEN 'on_time' ELSE 'unknown' END AS status,
          c.stop_id AS passed_stop, c.passed_ts AS passed_at, n.stop_id AS next_stop, n.predicted_ts AS next_eta,
          compare_note(c.delay_sec, c.ref_kind, c.n_other, c.ref_sec) AS note
@@ -223,6 +238,12 @@ LEFT JOIN gtfs_stop sp ON sp.stop_id = f.passed_stop
 LEFT JOIN gtfs_stop sn ON sn.stop_id = f.next_stop
 WHERE status_match(statuses, f.status, f.abnormal, f.stationary)
 $$;
+CREATE FUNCTION map_points(t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
+RETURNS TABLE (ts timestamptz, lat double precision, lon double precision, vehicle_id text, route_id text,
+               delay_min numeric, status text, abnormal boolean, stationary boolean,
+               passed_stop text, passed_at timestamptz, next_stop text, next_eta timestamptz, at_ts timestamptz, note text)
+LANGUAGE sql STABLE AS $$
+  SELECT m.* FROM view_window(t_from, t_to) w, map_points_at(w.t1, routes, vehicles, statuses) m $$;
 
 -- Bản ghi độ trễ THỰC TẾ (bảng stop_passage: mỗi lần xe qua một trạm một bản ghi) trong cửa sổ quan sát, đã lọc.
 -- Dùng cho các bảng thống kê và so sánh. Giờ địa phương Boston.
@@ -235,7 +256,7 @@ LANGUAGE sql STABLE AS $$
          date_trunc('hour', e.passed_ts AT TIME ZONE 'America/New_York')
   FROM stop_passage e, view_window(t_from, t_to) w
   WHERE e.passed_ts BETWEEN w.t0 AND w.t1 AND e.scheduled_ts BETWEEN w.t0 - INTERVAL '6 hours' AND w.t1 + INTERVAL '6 hours'
-    AND e.vehicle_id IS NOT NULL AND pick(routes, e.route_id) AND pick(vehicles, e.vehicle_id)
+    AND e.vehicle_id IS NOT NULL AND NOT e.first_sight AND pick(routes, e.route_id) AND pick(vehicles, e.vehicle_id)
     AND ('__all' = ANY(statuses) OR status_match(statuses, delay_status(e.delay_sec),
          'abnormal' = ANY(statuses) AND had_alert(e.vehicle_id, 'vehicle_late', e.passed_ts),
          'stationary' = ANY(statuses) AND had_alert(e.vehicle_id, 'stationary', e.passed_ts)))
@@ -287,7 +308,7 @@ CREATE OR REPLACE FUNCTION record_status_snapshot(m timestamptz) RETURNS void LA
   INSERT INTO status_snapshot
   SELECT m, CASE WHEN status = 'lost' THEN 'lost' WHEN abnormal THEN 'abnormal' WHEN stationary THEN 'stationary' ELSE status END,
          count(*)
-  FROM map_points(m, m, array['__all'], array['__all'], array['__all']) GROUP BY 2
+  FROM map_points_at(m, array['__all'], array['__all'], array['__all']) GROUP BY 2
   UNION ALL
   SELECT m, 'route_abnormal', count(*) FROM open_alerts_at(m) a WHERE a.kind = 'route_abnormal'
   HAVING EXISTS (SELECT 1 FROM vehicle_position p WHERE p.ts > m - INTERVAL '5 minutes' AND p.ts <= m);  -- không có dữ liệu: để trống

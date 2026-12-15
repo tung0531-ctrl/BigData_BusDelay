@@ -119,6 +119,14 @@ CREATE INDEX IF NOT EXISTS stop_passage_trip ON stop_passage (trip_id, passed_ts
 CREATE INDEX IF NOT EXISTS stop_passage_passed ON stop_passage (passed_ts DESC);
 SELECT add_retention_policy('stop_passage', INTERVAL '4 weeks', if_not_exists => TRUE);
 CREATE TABLE IF NOT EXISTS stg_stop_passage (LIKE stop_passage);
+-- first_sight (15/12): lần đầu thấy lại xe sau hơn 2 phút không có vị trí (bộ thu/stream bị ngắt, xe mới bật máy): trạm vừa qua
+-- có thể đã qua từ trước, không biết đúng lúc nào. Giữ dòng lại nhưng không dùng làm số đo. advance_ready() đánh dấu.
+ALTER TABLE stop_passage ADD COLUMN IF NOT EXISTS first_sight boolean NOT NULL DEFAULT false;
+
+-- Mốc "dữ liệu đã đủ" (15/12), một dòng: mọi luồng ghi đều đã xử lý hết dữ liệu tới ready_ts và cảnh báo đã đánh giá tới đó.
+-- Màn hình trực tiếp chỉ hiện tới mốc này (data_clock), nên lúc stream vừa bật và đang đuổi kịp không có số liệu nửa vời.
+CREATE TABLE IF NOT EXISTS stream_progress (id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1), ready_ts timestamptz, updated_at timestamptz);
+INSERT INTO stream_progress (ready_ts, updated_at) SELECT max(ts), now() FROM vehicle_position ON CONFLICT DO NOTHING;
 -- Tên trạm (GTFS stops), Spark Streaming ghi đè lúc khởi động
 CREATE TABLE IF NOT EXISTS gtfs_stop (stop_id text PRIMARY KEY, stop_name text);
 
@@ -258,6 +266,38 @@ BEGIN
   RETURN changed;
 END
 $fn$;
+
+-- Dữ liệu đã đủ tới p_ready: đánh dấu các lượt qua trạm không rõ giờ, đánh giá BÙ cảnh báo và ảnh chụp theo từng phút cho cả
+-- đoạn từ mốc trước (lúc stream đang đuổi kịp không đánh giá gì), rồi mới công bố mốc mới. Stream gọi khi đã đuổi kịp,
+-- luồng tính bù gọi sau mỗi phần. Trả về mốc đang công bố. Đoạn bù tối đa 6 giờ mỗi lần gọi.
+CREATE OR REPLACE FUNCTION advance_ready(p_ready timestamptz) RETURNS timestamptz LANGUAGE plpgsql AS $fn$
+DECLARE prev timestamptz;
+BEGIN
+  SELECT ready_ts INTO prev FROM stream_progress WHERE id = 1 FOR UPDATE;
+  IF p_ready IS NULL OR p_ready <= prev THEN
+    UPDATE stream_progress SET updated_at = now() WHERE id = 1;
+    RETURN prev;
+  END IF;
+  prev := greatest(coalesce(prev, p_ready - INTERVAL '5 minutes'), p_ready - INTERVAL '6 hours');
+  PERFORM mark_first_sight(prev - INTERVAL '3 minutes', p_ready);
+  IF p_ready - prev > INTERVAL '90 seconds' THEN
+    PERFORM refresh_alerts_range(prev + INTERVAL '1 minute', p_ready - INTERVAL '10 seconds');
+  END IF;
+  PERFORM refresh_alerts_range(p_ready, p_ready);
+  INSERT INTO stream_progress (id, ready_ts, updated_at) VALUES (1, p_ready, now())
+  ON CONFLICT (id) DO UPDATE SET ready_ts = EXCLUDED.ready_ts, updated_at = EXCLUDED.updated_at;
+  RETURN p_ready;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION mark_first_sight(a timestamptz, b timestamptz) RETURNS void LANGUAGE sql AS $$
+  UPDATE stop_passage s SET first_sight = x.f
+  FROM (SELECT q.trip_id, q.stop_sequence, q.scheduled_ts,
+               NOT EXISTS (SELECT 1 FROM vehicle_position v WHERE v.vehicle_id = q.vehicle_id AND v.ts < q.passed_ts
+                           AND v.ts >= q.passed_ts - INTERVAL '2 minutes') AS f
+        FROM stop_passage q WHERE q.passed_ts > a AND q.passed_ts <= b
+          AND q.scheduled_ts BETWEEN a - INTERVAL '5 hours' AND b + INTERVAL '5 hours') x
+  WHERE s.trip_id = x.trip_id AND s.stop_sequence = x.stop_sequence AND s.scheduled_ts = x.scheduled_ts AND s.first_sight <> x.f $$;
 
 -- Luồng tính bù: đánh giá cảnh báo lần lượt theo từng mốc (mặc định 1 phút) từ a tới b, như stream đã chạy lúc đó.
 CREATE OR REPLACE FUNCTION refresh_alerts_range(a timestamptz, b timestamptz, step interval DEFAULT INTERVAL '1 minute')

@@ -122,6 +122,25 @@ DO $$ BEGIN
   RAISE NOTICE 'Bước 5 OK: nguồn dữ liệu ngắt 20 phút không sinh cảnh báo mất tín hiệu sai';
 END $$;
 
+-- Bước 6: stream vừa bật, đang đuổi kịp: dữ liệu phút 40–47 ghi dồn một lúc, mốc đã đủ nhảy từ 39 tới 47 -> đánh giá bù như thể
+-- chạy đúng lúc; lượt qua trạm đầu tiên (chưa từng thấy xe trước đó) bị đánh dấu, không dùng làm số đo
+UPDATE stream_progress SET ready_ts = (SELECT t0 + INTERVAL '39 minutes' FROM _t);
+SELECT pg_temp.put('Z1', 'z1', 'TR10', m, 42.60 + m * 0.01, -71.10, 5, NULL) FROM generate_series(34, 47) m;
+SELECT pg_temp.put('R' || i, 'r' || i, 'TR11', m, 42.70 + i * 0.01 + m * 0.001, -71.10, m - 35, CASE i WHEN 1 THEN 1500 ELSE 60 END)
+FROM generate_series(1, 3) i, generate_series(40, 47) m;
+SELECT advance_ready((SELECT t0 + INTERVAL '47 minutes' FROM _t));
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(DISTINCT stop_sequence) FROM stop_passage WHERE trip_id = 'r1' AND first_sight) = ARRAY[5], 'chỉ lượt đầu bị đánh dấu';
+  ASSERT (SELECT started_at FROM alert WHERE kind = 'vehicle_late' AND subject = 'R1' AND ended_at IS NULL)
+         = (SELECT t0 + INTERVAL '41 minutes' FROM _t), 'đánh giá bù phải ra đúng lúc bắt đầu (phút 41)';
+  ASSERT (SELECT ready_ts FROM stream_progress) = (SELECT t0 + INTERVAL '47 minutes' FROM _t), 'phải công bố mốc mới';
+  ASSERT advance_ready((SELECT t0 + INTERVAL '45 minutes' FROM _t)) = (SELECT t0 + INTERVAL '47 minutes' FROM _t), 'mốc không được lùi';
+  ASSERT (SELECT bool_and(x.n = (SELECT count(*) FROM fleet_at(x.ts))) FROM (SELECT ts, sum(n) AS n FROM status_snapshot
+          WHERE ts BETWEEN (SELECT t0 + INTERVAL '40 minutes' FROM _t) AND (SELECT t0 + INTERVAL '47 minutes' FROM _t)
+            AND status NOT IN ('route_abnormal', 'lost') GROUP BY 1) x), 'ảnh chụp bù phải đúng giờ của mốc, không phải giờ màn hình';
+  RAISE NOTICE 'Bước 6 OK: đuổi kịp thì đánh giá bù theo từng phút, lượt đầu sau khi ngắt không dùng, mốc không lùi';
+END $$;
+
 \echo == Cảnh báo đã sinh trong test (sẽ bị ROLLBACK):
 SELECT kind, subject, started_at - (SELECT t0 FROM _t) AS bat_dau, ended_at - (SELECT t0 FROM _t) AS ket_thuc, detail
 FROM alert WHERE subject IN ('TR1', 'B1', 'S1', 'L1') ORDER BY started_at, kind;

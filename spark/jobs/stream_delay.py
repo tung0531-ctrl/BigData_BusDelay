@@ -9,11 +9,14 @@ Bốn luồng ghi, mỗi lô ~20 giây:
 Chuyến đang chạy = có vị trí xe trên đúng chuyến đó quanh thời điểm bản tin (nối bán phần giữa hai luồng,
 xem delay_logic.current_trips); TripUpdates có cả các chuyến sắp chạy, nay bị loại.
 Ghi bằng upsert qua bảng tạm stg_*, nên chạy lại một lô không sinh dòng trùng.
-Sau mỗi lô vị trí xe, gọi hàm SQL refresh_alerts() để mở/đóng cảnh báo (bảng alert; định nghĩa trong busdelay_schema.sql).
+Khi mọi luồng đã xử lý hết dữ liệu tới một mốc, gọi hàm SQL advance_ready(mốc): đánh giá cảnh báo tới đó rồi công bố mốc cho
+dashboard (bảng stream_progress; định nghĩa trong busdelay_schema.sql). Đang đuổi kịp thì chưa đánh giá, kịp rồi đánh giá bù.
 Tiến độ (offset Kafka, trạng thái cửa sổ) lưu ở s3a://checkpoints/stream_delay/, khởi động lại thì chạy tiếp.
 Lịch chạy: phiên bản GTFS mới nhất trong MinIO, các chuyến xe buýt của hôm qua/hôm nay/ngày mai (giờ Boston).
 """
 import os
+import time
+from datetime import datetime, timezone
 
 from pyspark.sql import SparkSession, functions as F
 
@@ -24,6 +27,7 @@ USER, PASSWORD = "busdelay", os.environ["PGPASSWORD"]
 CHECKPOINT = "s3a://checkpoints/stream_delay"
 WATERMARK = "2 minutes"
 TRIGGER = "20 seconds"
+SETTLE = 30   # giây
 
 PARTITIONS = 4
 spark = SparkSession.builder.getOrCreate()
@@ -42,20 +46,62 @@ def read(topic):
         .load())
 
 
-def refresh_alerts():
-    """Đánh giá lại cảnh báo (hàm SQL refresh_alerts trong TimescaleDB). Lỗi thì chỉ ghi log, không làm dừng việc ghi dữ liệu."""
+def call(sql):
+    """Chạy một câu SQL trả về một giá trị (chuỗi)."""
     conn = spark._jvm.java.sql.DriverManager.getConnection(JDBC, USER, PASSWORD)
     try:
-        conn.createStatement().execute("SELECT refresh_alerts()")
-    except Exception as e:  # noqa: BLE001
-        print(f"refresh_alerts lỗi: {e}")
+        rs = conn.createStatement().executeQuery(sql)
+        return rs.getString(1) if rs.next() else None
     finally:
         conn.close()
 
 
+fetched = {}  # lô của luồng positions -> lúc bộ thu tải bản tin mới nhất trong lô (epoch giây)
+
+
+def note_fetched(batch_id):
+    fetched[batch_id] = float(call("SELECT extract(epoch FROM max(fetched_at)) FROM stg_vehicle_position") or 0)
+
+
+def watch(queries):
+    """Vòng lặp chính: công bố mốc "dữ liệu đã đủ" (advance_ready trong TimescaleDB), cũng là nơi đánh giá cảnh báo.
+    Mỗi luồng cần thiết báo lô gần nhất có đọc hết Kafka tại lúc bắt đầu lô không. Mốc = lần tải mới nhất của positions mà lô
+    chứa nó bắt đầu TRƯỚC lần đọc hết gần nhất của MỌI luồng, trừ SETTLE (vị trí xe tới chậm hơn lúc tải).
+    Đang đuổi kịp (còn bản tin tồn) thì mốc đứng yên; kịp rồi advance_ready đánh giá bù cả đoạn theo từng phút."""
+    caught, seen, loads, ready = {}, {}, [], 0.0
+    while not spark.streams.awaitAnyTermination(3):   # luồng nào hỏng thì lỗi được ném ra ở đây, pod khởi động lại
+        for q in queries:
+            p = q.lastProgress
+            if p is None or p["batchId"] == seen.get(q.name) and p["numInputRows"] == 0:
+                continue
+            seen[q.name] = p["batchId"]
+            start_at = datetime.fromisoformat(p["timestamp"].replace("Z", "+00:00")).timestamp()
+            # thiếu số đo = lô dở dang của lần chạy trước được chạy lại: chưa biết còn tồn bao nhiêu, coi như chưa kịp
+            behind = [(src["metrics"] or {}).get("maxOffsetsBehindLatest") for src in p["sources"]]
+            if all(b is not None and float(b) == 0 for b in behind):
+                caught[q.name] = start_at
+            if q.name == "positions" and p["batchId"] in fetched:
+                loads.append((start_at, fetched.pop(p["batchId"])))
+        if len(caught) < len(queries):
+            continue
+        limit = min(caught.values())
+        new = max((f for at, f in loads if at <= limit), default=0) - SETTLE
+        loads = [x for x in loads if x[0] > limit]
+        if new > ready:
+            try:
+                t0 = time.time()
+                call(f"SELECT advance_ready(to_timestamp({new}))")
+                if time.time() - t0 > 5 or ready == 0:
+                    print(f"Dữ liệu đã đủ tới {datetime.fromtimestamp(new, timezone.utc):%H:%M:%S} UTC "
+                          f"(chậm {time.time() - new:.0f} giây), đánh giá bù mất {time.time() - t0:.1f} giây")
+                ready = new
+            except Exception as e:  # noqa: BLE001  lỗi đánh giá không được làm dừng việc ghi dữ liệu; lần sau bù tiếp
+                print(f"advance_ready lỗi: {e}")
+
+
 def upsert(table, cols, key, update=False, after=None, sql=None):
     """Hàm foreachBatch: ghi lô vào bảng tạm stg_<table>, rồi INSERT ... ON CONFLICT sang bảng chính (hoặc câu `sql`
-    tự viết); xong gọi after()."""
+    tự viết); xong gọi after(số lô)."""
     c = ", ".join(cols)
     on_conflict = ("DO UPDATE SET " + ", ".join(f"{x} = EXCLUDED.{x}" for x in cols if x not in key)
                    if update else "DO NOTHING")
@@ -73,7 +119,7 @@ def upsert(table, cols, key, update=False, after=None, sql=None):
         finally:
             conn.close()
         if after:
-            after()
+            after(batch_id)
     return write
 
 
@@ -106,10 +152,9 @@ def start(df, name, table, cols, key, update=False, mode="append", after=None, s
             .foreachBatch(upsert(table, cols, key, update, after, sql)).start())
 
 
-# Sau mỗi lô vị trí xe: đánh giá lại cảnh báo (mất tín hiệu cần chạy theo nhịp, kể cả khi xe không gửi gì mới)
-start(pos, "positions", "vehicle_position", L.POS_COLS, ["vehicle_id", "ts"], after=refresh_alerts)
-start(L.stop_passages(L.positions(read("vehicle_positions")), stop_times), "passages", "stop_passage", L.PASS_COLS, [],
-      sql=L.PASS_SQL)
-start(delays, "delays", "delay_event", L.DELAY_COLS, ["trip_id", "ts"])
+positions = start(pos, "positions", "vehicle_position", L.POS_COLS, ["vehicle_id", "ts"], after=note_fetched)
+passages = start(L.stop_passages(L.positions(read("vehicle_positions")), stop_times), "passages", "stop_passage", L.PASS_COLS,
+                 [], sql=L.PASS_SQL)
+predictions = start(delays, "delays", "delay_event", L.DELAY_COLS, ["trip_id", "ts"])
 start(L.route_minute(delays), "route_minute", "route_delay_1m", L.ROUTE_COLS, ["route_id", "bucket"], update=True)
-spark.streams.awaitAnyTermination()
+watch([positions, passages, predictions])
