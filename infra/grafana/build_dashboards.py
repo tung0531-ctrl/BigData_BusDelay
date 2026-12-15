@@ -23,7 +23,7 @@ LEVEL_FIELD = {
         "4": {"text": "Không xác định", "color": "#8e8e8e", "index": 4}}}],
     "color": {"mode": "thresholds"},
 }
-# "Data cục bộ" (15/12): mọi bảng lấy từ fleet_at(c) / open_alerts_at(c) (infra/sql/dashboard.sql), cùng nguồn với bản đồ và
+# Các bảng "lúc này" (15/12): mọi bảng lấy từ fleet_at(c) / open_alerts_at(c) (infra/sql/dashboard.sql), cùng nguồn với bản đồ và
 # cảnh báo; c = giờ đang xem = view_window(...).t1 (trực tiếp: bây giờ; phát lại: giờ đang phát). NOW_T nhận WIN ở dưới.
 NOW_T = "(select t1 from view_window(WIN_SQL))"
 ALERTS = [  # mã, nhãn, màu
@@ -144,28 +144,53 @@ order by 1"""},
     ]
 
 
-def stats_tables(pid, y, sel, note):
-    """3 bảng cộng dồn min/max/TB độ trễ (phút): theo xe, theo tuyến, theo khung giờ (giờ Boston)."""
-    cols = """round((avg(delay_sec) / 60)::numeric, 2) as "TB (phút)", round((min(delay_sec) / 60)::numeric, 1) as "Min (phút)",
-       round((max(delay_sec) / 60)::numeric, 1) as "Max (phút)", count(*) as "Bản ghi\""""
-    src = f"from delay_records({sel})"
-    color = {"defaults": {"custom": {"minWidth": 50}}, "overrides": [{"matcher": {"id": "byName", "options": "TB (phút)"}, "properties": [
-        {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
-        {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-            {"color": "blue", "value": None}, {"color": "green", "value": -5}, {"color": "orange", "value": 5},
-            {"color": "red", "value": 10}]}}]}]}
-    desc = ("Độ trễ thực tế: mỗi lần xe qua một trạm là một bản ghi (thời điểm qua trạm - giờ theo lịch), trong cửa sổ đang xem "
-            "(trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn tới giờ đang phát). " + note)
+# "Lúc này" trong nhóm thống kê: đúng các xe đang hiện trên bản đồ sau khi lọc (map_points), số đo chính xác từ fleet_at.
+NOW_SEL = f"""mp as materialized (select * from map_points({F_SEL})),
+f as materialized (select * from fleet_at({NOW})),
+n as (select f.*, mp.passed_stop, mp.passed_at from mp join f using (vehicle_id) where mp.status <> 'lost')"""
+
+
+def stats_tables(pid, y):
+    """3 bảng thống kê theo bộ lọc: theo xe, theo tuyến (số lúc này + số cộng dồn trong ngày), theo khung giờ (giờ Boston)."""
+    day = """count(*) as cnt, phut(avg(delay_sec)) as tb, phut(min(delay_sec)) as mn, phut(max(delay_sec)) as mx"""
+    heat = [{"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "blue", "value": None}, {"color": "green", "value": -5}, {"color": "orange", "value": 5},
+                {"color": "red", "value": 10}]}}]
+    cfg = {"defaults": {"custom": {"minWidth": 70}}, "overrides": [
+        {"matcher": {"id": "byRegexp", "options": "TB .*"}, "properties": heat},
+        {"matcher": {"id": "byName", "options": "Trạm vừa qua"}, "properties": [{"id": "custom.width", "value": 260}]}]}
+    desc = ("Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. \"Ngay lúc này\": các xe đang hiện trên bản đồ, độ trễ ở "
+            "trạm mỗi xe vừa qua, tại giờ đang xem (trực tiếp hoặc giờ đang phát). \"Trong ngày\": cộng dồn mọi lượt xe qua trạm từ 0h "
+            "hôm nay (phát lại: từ mốc đã chọn); lọc trạng thái theo trạng thái lúc xe qua từng trạm. ")
     return [
-        panel(pid, "table", "Thống kê độ trễ theo xe", 0, y, 8, 10, f"""
-select vehicle_id as "Xe", {cols}, string_agg(distinct route_id, ', ') as "Tuyến"
-{src} group by vehicle_id order by "TB (phút)" desc""", desc=desc, options={"showHeader": True}, fieldConfig=color),
-        panel(pid + 1, "table", "Thống kê độ trễ theo tuyến", 8, y, 8, 10, f"""
-select route_id as "Tuyến", {cols}, count(distinct vehicle_id) as "Số xe"
-{src} group by route_id order by "TB (phút)" desc""", desc=desc, options={"showHeader": True}, fieldConfig=color),
-        panel(pid + 2, "table", "Thống kê độ trễ theo khung giờ (giờ Boston)", 16, y, 8, 10, f"""
-select to_char(local_hour, 'DD/MM HH24"h"') as "Khung giờ", {cols}, count(distinct vehicle_id) as "Số xe"
-{src} group by local_hour order by local_hour""", desc=desc, options={"showHeader": True}, fieldConfig=color),
+        panel(pid, "table", "Thống kê độ trễ theo xe", 0, y, 24, 10, f"""
+with {NOW_SEL},
+g as (select vehicle_id, {day}, string_agg(distinct route_id, ', ') as routes from delay_records({F_SEL}) group by 1)
+select vehicle_id as "Xe", coalesce(n.route_id, g.routes) as "Tuyến", phut(n.delay_sec) as "TB ngay lúc này (phút)",
+       n.passed_stop as "Trạm vừa qua",
+       to_char((n.passed_ts - make_interval(secs => n.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as "Lịch",
+       to_char(n.passed_ts at time zone 'America/New_York', 'HH24:MI') as "Qua lúc",
+       g.tb as "TB trong ngày (phút)", g.mn as "Min trong ngày", g.mx as "Max trong ngày", g.cnt as "Bản ghi trong ngày"
+from n full join g using (vehicle_id) order by n.delay_sec desc nulls last, g.tb desc nulls last""",
+              desc=desc + "Một xe chỉ có một số đo lúc này. Để trống: xe không còn chạy, hoặc chưa qua trạm nào của chuyến hiện tại. "
+                          "Tuyến: tuyến đang chạy; xe đã nghỉ thì liệt kê các tuyến đã chạy trong ngày.",
+              options={"showHeader": True}, fieldConfig=cfg),
+        panel(pid + 1, "table", "Thống kê độ trễ theo tuyến", 0, y + 10, 14, 10, f"""
+with {NOW_SEL},
+c as (select route_id, avg(delay_sec) as av, count(delay_sec) as co_do, count(*) as chay from n group by 1),
+g as (select route_id, {day}, count(distinct vehicle_id) as xe from delay_records({F_SEL}) group by 1)
+select route_id as "Tuyến", phut(c.av) as "TB ngay lúc này (phút)", coalesce(c.co_do, 0) as "Xe có số đo",
+       coalesce(c.chay, 0) as "Xe đang chạy", g.tb as "TB trong ngày (phút)", g.mn as "Min trong ngày", g.mx as "Max trong ngày",
+       g.xe as "Số xe trong ngày"
+from c full join g using (route_id) order by c.av desc nulls last, g.tb desc nulls last""",
+              desc=desc + "Xe có số đo: đã qua ít nhất một trạm của chuyến hiện tại, chỉ các xe này được tính vào TB ngay lúc này.",
+              options={"showHeader": True}, fieldConfig=cfg),
+        panel(pid + 2, "table", "Thống kê độ trễ theo khung giờ (giờ Boston)", 14, y + 10, 10, 10, f"""
+select to_char(local_hour, 'DD/MM HH24"h"') as "Khung giờ", phut(avg(delay_sec)) as "TB (phút)", phut(min(delay_sec)) as "Min (phút)",
+       phut(max(delay_sec)) as "Max (phút)", count(*) as "Bản ghi", count(distinct vehicle_id) as "Số xe"
+from delay_records({F_SEL}) group by local_hour order by local_hour""",
+              desc=desc, options={"showHeader": True}, fieldConfig=cfg),
     ]
 
 
@@ -235,7 +260,7 @@ from map_points({F_SEL}) order by ts"""
 FLAG_SQL = """select lat as latitude, lon as longitude, vehicle_id as "Xe", route_id as "Tuyến", alert as "Cảnh báo",
        detail as "Chi tiết" from map_flags('{k}', """ + F_SEL + ")"
 
-y_stats = 66
+y_stats = 47
 # Nhóm "Data toàn cục" ngay dưới bản đồ (yêu cầu 15/12): biểu đồ theo thời gian phóng to bằng con lăn (zoom_chart).
 # Biểu đồ các tuyến đang chọn: 7 ngày = khoảng phát lại; toàn mạng và cảnh báo: toàn bộ dữ liệu.
 TREND_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
@@ -410,38 +435,18 @@ from map_points({F_SEL})""",
                "chỉ tính một trạng thái, ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > Trễ nghiêm trọng / Trễ nhẹ / Đúng "
                "giờ / Sớm; Không rõ = chuyến không có trong lịch. Đường tím (trục phải): số tuyến đang bị cảnh báo tuyến trễ "
                "bất thường. Ảnh chụp do stream và luồng tính bù ghi mỗi 5 phút (bảng status_snapshot)."),
-    row(141, "Data cục bộ (tại giờ đang xem: trực tiếp = bây giờ, phát lại = giờ đang phát)", 47),
-    panel(6, "table", "10 tuyến trễ nhất (xe đang chạy)", 0, 48, 12, 9, f"""
-with {FLEET}
-select route_id as "Tuyến", phut(max(route_avg_sec)) as "Trễ TB (phút)", phut(max(delay_sec)) as "Trễ lớn nhất (phút)",
-       phut(max(usual_sec)) as "Thường lệ (phút)", count(delay_sec) as "Số xe có số đo", count(*) as "Số xe đang chạy"
-from f group by route_id having count(delay_sec) > 0 order by max(route_avg_sec) desc limit 10""",
-          desc="Tại giờ đang xem: trung bình độ trễ thực tế của các xe đang chạy trên tuyến, tại trạm mỗi xe vừa qua. Xe chưa qua "
-               "trạm nào của chuyến thì chưa có số đo, không tính vào TB. Thường lệ: TB các năm của tuyến, cùng giờ và loại ngày. "
-               "Tuyến bất thường: từ 3 xe có số đo và TB hơn thường lệ từ 15 phút.",
-          fieldConfig={"defaults": {}, "overrides": [{"matcher": {"id": "byName", "options": "Trễ TB (phút)"},
-                       "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background"}},
-                                      {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                                          {"color": "green", "value": None}, {"color": "orange", "value": 5},
-                                          {"color": "red", "value": 10}]}}]}]},
-          options={"showHeader": True}),
-    panel(7, "table", "Xe đang trễ nhiều nhất", 12, 48, 12, 9, f"""
-with {FLEET}
-select f.route_id as "Tuyến", f.vehicle_id as "Xe", coalesce(s.stop_name, f.stop_id) as "Trạm vừa qua",
-       phut(f.delay_sec) as "Trễ (phút)",
-       to_char((f.passed_ts - make_interval(secs => f.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as "Lịch",
-       to_char(f.passed_ts at time zone 'America/New_York', 'HH24:MI') as "Qua lúc"
-from f left join gtfs_stop s using (stop_id) where f.delay_sec > 300 order by f.delay_sec desc limit 50""",
-          desc="Tại giờ đang xem: các xe đang chạy trễ trên 5 phút, chuyến hiện tại của mỗi xe (một xe một dòng). Giờ Boston.",
-          options={"showHeader": True}),
-    panel(12, "table", "Cảnh báo đang mở", 0, 57, 24, 9, f"""
+    row(104, "Thống kê độ trễ theo bộ lọc", y_stats),
+    *stats_tables(120, y_stats + 1),
+    panel(12, "table", "Cảnh báo đang mở", 0, y_stats + 21, 24, 9, f"""
+with mp as materialized (select * from map_points({F_SEL}))
 select {ALERT_LABEL} as "Loại", route_id as "Tuyến", vehicle_id as "Xe",
        to_char(started_at at time zone 'America/New_York', 'DD/MM HH24:MI') as "Từ lúc",
        round(extract(epoch from {NOW} - started_at) / 60) as "Kéo dài (phút)", detail as "Chi tiết"
-from open_alerts_at({NOW})
+from open_alerts_at({NOW}) a
+where a.vehicle_id in (select vehicle_id from mp) or a.kind = 'route_abnormal' and a.route_id in (select route_id from mp)
 order by array_position(array[{', '.join(f"'{k}'" for k, _, _ in ALERTS)}], kind), started_at""",
-          desc="Tại giờ đang xem: các cảnh báo đang mở, điều kiện và số liệu tính lại đúng tại giờ đó nên khớp với bản đồ và bảng "
-               "đối chiếu trong nhóm \"Thống kê độ trễ theo bộ lọc\". Giờ Boston.",
+          desc="Theo bộ lọc: chỉ các xe đang hiện trên bản đồ sau khi lọc, và các tuyến của những xe đó. Tại giờ đang xem: các cảnh báo đang mở, điều kiện và số liệu tính lại đúng tại giờ đó nên khớp với bản đồ và bảng "
+               "đối chiếu bên dưới. Giờ Boston.",
           options={"showHeader": True},
           fieldConfig={"defaults": {}, "overrides": [
               {"matcher": {"id": "byName", "options": "Loại"},
@@ -449,17 +454,13 @@ order by array_position(array[{', '.join(f"'{k}'" for k, _, _ in ALERTS)}], kind
                               {"id": "custom.cellOptions", "value": {"type": "color-background"}},
                               {"id": "custom.width", "value": 170}]},
               {"matcher": {"id": "byName", "options": "Chi tiết"}, "properties": [{"id": "custom.width", "value": 700}]}]}),
-    row(104, "Thống kê độ trễ theo bộ lọc", y_stats),
-    *stats_tables(120, y_stats + 1, F_SEL, "Theo bộ lọc Tuyến, Mã xe, Trạng thái đang chọn; để All là tất cả. Lọc trạng thái theo "
-                                           "trạng thái tại thời điểm của từng bản ghi."),
-    panel(14, "table", "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến (tại giờ đang xem)", 0, y_stats + 11, 24, 11, f"""
+    panel(14, "table", "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến (tại giờ đang xem)", 0, y_stats + 30, 24, 11, f"""
 with {FLEET}, o as materialized (select * from open_alerts_at({NOW}) where kind = 'vehicle_late'),
-flt as (select pick(array[$route]::text[], '__none') as all_r, pick(array[$vehicle]::text[], '__none') as all_v),
-rt as (select distinct f.route_id from f, flt
-       where case when not flt.all_v then pick(array[$vehicle]::text[], f.vehicle_id)
-                  when not flt.all_r then pick(array[$route]::text[], f.route_id)
-                  else f.vehicle_id in (select subject from o) end)
-select f.route_id as "Tuyến", f.vehicle_id as "Xe", phut(f.delay_sec) as "Trễ (phút)",
+mp as materialized (select * from map_points({F_SEL})),
+rt as (select distinct route_id from mp where abnormal or not (pick(array[$route]::text[], '__none')
+         and pick(array[$vehicle]::text[], '__none') and pick(array[$status]::text[], '__none')))
+select f.route_id as "Tuyến", f.vehicle_id as "Xe", case when f.vehicle_id in (select vehicle_id from mp) then 'Có' else 'Chỉ để so' end as "Trong bộ lọc",
+       phut(f.delay_sec) as "Trễ (phút)",
        coalesce(s.stop_name, f.stop_id) as "Trạm vừa qua", to_char(f.passed_ts at time zone 'America/New_York', 'HH24:MI') as "Qua lúc",
        case when f.delay_sec is null then 'Không: chưa qua trạm nào' else 'Có' end as "Tính vào TB tuyến",
        case f.ref_kind when 'others' then 'TB ' || f.n_other || ' xe khác cùng tuyến' when 'usual'
@@ -473,8 +474,8 @@ select f.route_id as "Tuyến", f.vehicle_id as "Xe", phut(f.delay_sec) as "Tr�
             else 'Không: chênh chưa tới 15 phút' end as "Kết luận"
 from f join rt using (route_id) left join gtfs_stop s using (stop_id)
 order by lpad(regexp_replace(f.route_id, '\\D', '', 'g'), 4, '0'), f.route_id, f.delay_sec desc nulls last""",
-          desc="Để kiểm tra chéo. Bộ lọc Tuyến/Mã xe để All: hiện mọi xe của các tuyến đang có xe trễ bất thường; chọn tuyến hoặc xe: "
-               "hiện mọi xe của tuyến đó. Trễ bất thường = trễ trên 10 phút VÀ hơn mức so sánh từ 15 phút, liên tục 3 phút. Mức so "
+          desc="Để kiểm tra chéo. Cả ba bộ lọc để All: các tuyến đang có xe trễ bất thường. Có lọc: các tuyến của những xe khớp bộ lọc; xe "
+               "khác cùng tuyến vẫn hiện (ghi \"Chỉ để so\") vì cần chúng mới kiểm tra được trung bình. Trễ bất thường = trễ trên 10 phút VÀ hơn mức so sánh từ 15 phút, liên tục 3 phút. Mức so "
                "sánh: TB các xe KHÁC cùng tuyến có số đo (không gồm chính xe đó); dưới 2 xe khác thì dùng mức thường lệ các năm. "
                "Xe mất kết nối không tính.",
           options={"showHeader": True},
@@ -485,10 +486,10 @@ order by lpad(regexp_replace(f.route_id, '\\D', '', 'g'), 4, '0'), f.route_id, f
                       "Trễ bất thường": {"color": "red", "index": 0}, "Đủ điều kiện, chờ đủ 3 phút": {"color": "orange", "index": 1}}}]}]},
               {"matcher": {"id": "byName", "options": "So với"}, "properties": [{"id": "custom.width", "value": 230}]},
               {"matcher": {"id": "byName", "options": "Tính vào TB tuyến"}, "properties": [{"id": "custom.width", "value": 190}]}]}),
-    row(105, "So sánh độ trễ trung bình hiện tại với năm ngoái và trung bình các năm (phút; xanh = thấp hơn TB các năm, đỏ = cao hơn)", y_stats + 22),
-    compare(130, "So sánh độ trễ trung bình: tổng hợp", 0, y_stats + 23, 8, "total", "Nhóm"),
-    compare(131, "So sánh độ trễ trung bình theo tuyến", 8, y_stats + 23, 8, "route", "Tuyến"),
-    compare(132, "So sánh độ trễ trung bình theo khung giờ (giờ Boston)", 16, y_stats + 23, 8, "hour", "Khung giờ"),
+    row(105, "So sánh độ trễ trung bình hiện tại với năm ngoái và trung bình các năm (phút; xanh = thấp hơn TB các năm, đỏ = cao hơn)", y_stats + 41),
+    compare(130, "So sánh độ trễ trung bình: tổng hợp", 0, y_stats + 42, 8, "total", "Nhóm"),
+    compare(131, "So sánh độ trễ trung bình theo tuyến", 8, y_stats + 42, 8, "route", "Tuyến"),
+    compare(132, "So sánh độ trễ trung bình theo khung giờ (giờ Boston)", 16, y_stats + 42, 8, "hour", "Khung giờ"),
 ]
 realtime = dashboard("busdelay-realtime", "Xe buýt MBTA – thời gian thực", realtime_panels, "now-24h", "10s", variables())
 realtime["timezone"] = "America/New_York"  # giờ Boston, khớp giờ trong các bảng
