@@ -57,7 +57,9 @@ spec:
           periodSeconds: 10
         resources:
           requests: {cpu: 50m, memory: 256Mi}
-          limits: {memory: 1Gi}           # 512Mi không đủ cho Grafana 13 (đo ~400–500 MiB lúc rảnh)
+          # 1Gi không đủ (15/12): 2 trang dashboard mở cùng lúc, tự làm mới 10 giây, chạm trần thì Grafana dồn ~14 CPU dọn bộ nhớ và đơ hẳn.
+          # Chặn CPU để nếu còn xảy ra cũng không kéo chậm cả máy.
+          limits: {memory: 1536Mi, cpu: "4"}
         volumeMounts:
         - {name: data, mountPath: /var/lib/grafana}
         - {name: datasources, mountPath: /etc/grafana/provisioning/datasources}
