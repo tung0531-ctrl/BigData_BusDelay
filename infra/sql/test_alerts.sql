@@ -4,10 +4,10 @@ BEGIN;
 CREATE TEMP TABLE _t AS SELECT date_trunc('minute', now() + INTERVAL '1 day') AS t0;
 
 -- Mức thường lệ 60 giây cho tuyến TR1, TR2 ở giờ/loại ngày của t0 (giờ Boston)
-INSERT INTO report_route_hour
-SELECT r, CASE WHEN extract(isodow FROM t0 AT TIME ZONE 'America/New_York') IN (6, 7) THEN 'cuối tuần' ELSE 'ngày thường' END,
+INSERT INTO report_route_hour_year (year, route_id, day_type, hour, n, avg_delay_sec)
+SELECT 2025, r, CASE WHEN extract(isodow FROM t0 AT TIME ZONE 'America/New_York') IN (6, 7) THEN 'cuối tuần' ELSE 'ngày thường' END,
        extract(hour FROM t0 AT TIME ZONE 'America/New_York')::int, 1000, 60
-FROM _t, unnest(ARRAY['TR1', 'TR2', 'TR5']) r;
+FROM _t, unnest(ARRAY['TR1', 'TR2', 'TR5', 'TR6']) r;
 
 -- Hàm tiện: ghi một vị trí và (nếu có) một bản tin dự đoán + một lần qua trạm (độ trễ thực tế) của xe v, chuyến tr, tuyến rt, lúc t0 + phút m
 CREATE FUNCTION pg_temp.put(v text, tr text, rt text, m numeric, lat float8, lon float8, seq int, delay int)
@@ -36,7 +36,27 @@ SELECT pg_temp.put('A1', 'a1', 'TR1', 0, 42.30, -71.10, 5, 1300), pg_temp.put('A
        pg_temp.put('L1', 'l1', 'TR4', -7, 42.37, -71.10, 4, 120);
 SELECT pg_temp.put('S1', 's1', 'TR3', m, 42.36 + m * 0.00001, -71.10, 7, CASE WHEN m = 0 THEN 100 END)
 FROM generate_series(-10, 0) m;
-SELECT refresh_alerts();
+-- Quy tắc so sánh (15/12): K1 trễ 8 phút, hai xe kia sớm 10 phút -> chênh 18 phút nhưng chưa quá 10 phút: không báo;
+-- M1 một mình trên TR6 (có mức thường lệ 1 phút) -> so với thường lệ; N1 một mình trên TR7 (không có gì để so) -> không báo;
+-- P1, P2: chỉ 1 xe khác, tuyến không có số liệu các năm -> không báo; Q0 chưa qua trạm nào -> không tính vào TB của TR2
+SELECT pg_temp.put('K1', 'k1', 'TR9', 0, 42.50, -71.10, 5, 480), pg_temp.put('K2', 'k2', 'TR9', 0, 42.51, -71.10, 5, -600),
+       pg_temp.put('K3', 'k3', 'TR9', 0, 42.52, -71.10, 5, -600), pg_temp.put('M1', 'm1', 'TR6', 0, 42.53, -71.10, 5, 1500),
+       pg_temp.put('N1', 'n1', 'TR7', 0, 42.54, -71.10, 5, 1500), pg_temp.put('P1', 'p1', 'TR8', 0, 42.55, -71.10, 5, 1800),
+       pg_temp.put('P2', 'p2', 'TR8', 0, 42.56, -71.10, 5, 0), pg_temp.put('Q0', 'q0', 'TR2', 0, 42.57, -71.10, 1, NULL);
+-- Z1 luôn có vị trí mỗi phút: nguồn dữ liệu không bị ngắt
+SELECT pg_temp.put('Z1', 'z1', 'TR10', m, 42.60 + m * 0.01, -71.10, 5, NULL) FROM generate_series(-60, 9) m;
+DO $$ DECLARE f record; BEGIN
+  ASSERT (SELECT string_agg(vehicle_id || ':' || ref_kind, ' ' ORDER BY vehicle_id) FROM fleet_at((SELECT t0 FROM _t)) WHERE is_late)
+         = 'B1:others M1:usual', 'quy tắc so sánh sai';
+  SELECT * INTO f FROM fleet_at((SELECT t0 FROM _t)) WHERE vehicle_id = 'B1';
+  ASSERT f.n_other = 2 AND f.ref_sec = 60, 'TB xe khác chỉ gồm 2 xe có số đo (B2, B3), không gồm chính nó và Q0';
+  ASSERT compare_note(f.delay_sec, f.ref_kind, f.n_other, f.ref_sec)
+         = 'Trễ 25.0 phút; TB 2 xe khác cùng tuyến 1.0 phút; chênh 24.0 phút', 'câu giải thích sai';
+  ASSERT (SELECT compare_note(delay_sec, ref_kind, n_other, ref_sec) FROM fleet_at((SELECT t0 FROM _t)) WHERE vehicle_id = 'M1')
+         LIKE '%thường lệ%chỉ có 0 xe khác%', 'so với thường lệ phải ghi rõ';
+  RAISE NOTICE 'Bước 0 OK: B1 so với 2 xe khác, M1 so với thường lệ; K1, N1, P1 không bị báo; xe chưa có số đo không tính vào TB';
+END $$;
+SELECT refresh_alerts((SELECT t0 FROM _t));
 DO $$ BEGIN
   ASSERT (SELECT string_agg(kind || ':' || subject, ' ' ORDER BY kind, subject) FROM alert
           WHERE ended_at IS NULL AND subject IN ('TR1', 'B1', 'S1', 'L1', 'E1', 'E2', 'TR5'))
@@ -51,11 +71,13 @@ SELECT pg_temp.put('A1', 'a1', 'TR1', 3, 42.30, -71.11, 6, 1300), pg_temp.put('A
        pg_temp.put('B1', 'b1', 'TR2', 3, 42.33, -71.11, 6, 1500), pg_temp.put('B2', 'b2', 'TR2', 3, 42.34, -71.11, 6, 60),
        pg_temp.put('B3', 'b3', 'TR2', 3, 42.35, -71.11, 6, 60),
        pg_temp.put('S1', 's1', 'TR3', 3, 42.36, -71.10, 7, 100);
-SELECT refresh_alerts();
+SELECT refresh_alerts((SELECT t0 + INTERVAL '3 minutes' FROM _t));
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM alert WHERE ended_at IS NULL AND subject IN ('TR1', 'B1', 'S1', 'L1')) = 4, 'bước 2 phải có 4 cảnh báo mở';
   ASSERT (SELECT started_at FROM alert WHERE kind = 'vehicle_late' AND subject = 'B1' AND ended_at IS NULL)
          = (SELECT t0 FROM _t), 'B1 phải tính từ lúc bắt đầu trễ (t0)';
+  ASSERT (SELECT detail FROM open_alerts_at((SELECT t0 + INTERVAL '3 minutes' FROM _t)) WHERE subject = 'B1')
+         = 'Trễ 25.0 phút; TB 2 xe khác cùng tuyến 1.0 phút; chênh 24.0 phút', 'cảnh báo hiển thị phải khớp fleet_at';
   RAISE NOTICE 'Bước 2 OK: mở thêm vehicle_late B1, bắt đầu từ t0';
 END $$;
 
@@ -66,10 +88,12 @@ SELECT pg_temp.put('A1', 'a1', 'TR1', 4, 42.30, -71.12, 7, 100), pg_temp.put('A2
        pg_temp.put('B3', 'b3', 'TR2', 4, 42.35, -71.12, 7, 60),
        pg_temp.put('S1', 's1', 'TR3', 4, 42.37, -71.12, 8, 100),
        pg_temp.put('L1', 'l1', 'TR4', 4, 42.38, -71.12, 9, 120);
-SELECT refresh_alerts();
+SELECT refresh_alerts((SELECT t0 + INTERVAL '4 minutes' FROM _t));
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM alert WHERE ended_at IS NULL AND subject IN ('TR1', 'B1', 'S1', 'L1')) = 4,
          'bước 3: điều kiện vừa hết, cảnh báo vẫn phải mở';
+  ASSERT NOT EXISTS (SELECT 1 FROM open_alerts_at((SELECT t0 + INTERVAL '4 minutes' FROM _t)) WHERE subject IN ('TR1', 'B1', 'S1', 'L1')),
+         'điều kiện hết thì màn hình không hiện nữa, dù sự việc chờ 2 phút mới đóng';
   RAISE NOTICE 'Bước 3 OK: điều kiện vừa hết, cảnh báo còn mở trong 2 phút chờ';
 END $$;
 
@@ -87,6 +111,15 @@ DO $$ BEGIN
           AND ended_at = (SELECT t0 + INTERVAL '3 minutes' FROM _t)) = 4, 'cả 4 phải kết thúc lúc t0 + 3 phút';
   ASSERT (SELECT count(*) FROM alert WHERE subject IN ('TR1', 'B1', 'S1', 'L1')) = 4, 'mỗi sự việc chỉ một dòng';
   RAISE NOTICE 'Bước 4 OK: đóng cả 4 cảnh báo, kết thúc tính từ lần cuối điều kiện còn đúng';
+END $$;
+
+-- Bước 5: nguồn dữ liệu ngắt 20 phút rồi có lại -> các xe biến mất trong lúc ngắt không bị báo mất tín hiệu
+SELECT pg_temp.put('Z1', 'z1', 'TR10', m, 42.60 + m * 0.01, -71.10, 5, NULL) FROM generate_series(30, 33) m;
+SELECT refresh_alerts_range((SELECT t0 + INTERVAL '10 minutes' FROM _t), (SELECT t0 + INTERVAL '33 minutes' FROM _t));
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM alert WHERE kind = 'signal_lost' AND started_at > (SELECT t0 + INTERVAL '9 minutes' FROM _t)),
+         'nguồn dữ liệu ngắt không phải là xe mất tín hiệu';
+  RAISE NOTICE 'Bước 5 OK: nguồn dữ liệu ngắt 20 phút không sinh cảnh báo mất tín hiệu sai';
 END $$;
 
 \echo == Cảnh báo đã sinh trong test (sẽ bị ROLLBACK):

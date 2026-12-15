@@ -155,65 +155,45 @@ CREATE TABLE IF NOT EXISTS alert_candidate (
 
 -- Đánh giá lại mọi cảnh báo. Spark Streaming gọi sau mỗi lô vị trí xe (~20 giây). Mốc thời gian t = vị trí mới nhất
 -- (không dùng giờ hệ thống), nên phát lại dữ liệu cũ vẫn ra đúng cảnh báo. Trả về số cảnh báo được mở/cập nhật.
---   route_abnormal: TB trễ hiện tại của tuyến (xe đang chạy) cao hơn mức thường lệ cùng tuyến/giờ >= 15 phút, >= 3 xe.
---   (độ trễ = độ trễ THỰC TẾ tại trạm vừa qua, bảng stop_passage; xe chưa qua trạm nào không tính)
---   vehicle_late:   xe trễ hơn TB các xe khác cùng tuyến >= 15 phút (không có xe khác: so mức thường lệ), liên tục 3 phút.
+--   route_abnormal, vehicle_late: lấy thẳng từ fleet_at(t) (infra/sql/dashboard.sql), cùng nguồn với bản đồ và các bảng;
+--   quy tắc so sánh ghi ở đó. vehicle_late phải kéo dài liên tục 3 phút.
 --   stationary:     di chuyển < 50 m trong 10 phút, đang giữa hành trình.
 --   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua) và còn hơn
 --                   2 trạm tới bến cuối: xe hay ngừng gửi vị trí ở 1–2 trạm cuối khi kết thúc chuyến (quyết định 14/12).
 --   "Giữa hành trình" = không ở bến đầu (trạm 1), chưa tới bến cuối (trip_last_stop), chuyến đang có dự đoán.
--- p_at: đánh giá tại thời điểm này (luồng tính bù chạy lại theo từng phút của khoảng đã qua); mặc định = vị trí xe mới nhất.
+-- p_at: đánh giá tại thời điểm này (luồng tính bù chạy lại theo từng phút của khoảng đã qua); mặc định = thời điểm mới nhất mà
+-- cả vị trí xe lẫn lượt qua trạm đều đã ghi (hai luồng ghi riêng, luồng qua trạm có thể chậm hơn), chậm nhất 2 phút sau vị trí mới nhất.
 DROP FUNCTION IF EXISTS refresh_alerts();
 CREATE OR REPLACE FUNCTION refresh_alerts(p_at timestamptz DEFAULT NULL) RETURNS integer LANGUAGE plpgsql AS $fn$
 DECLARE
   t timestamptz;
-  local_ts timestamp;
-  dt text;
-  hr int;
   changed int;
   m timestamptz;
+  feed_from timestamptz;
 BEGIN
   t := p_at;
-  IF t IS NULL THEN SELECT max(ts) INTO t FROM vehicle_position WHERE ts > now() - INTERVAL '2 days'; END IF;
+  IF t IS NULL THEN
+    SELECT max(ts) INTO t FROM vehicle_position WHERE ts > now() - INTERVAL '2 days';
+    t := least(t, greatest(t - INTERVAL '2 minutes',
+                           (SELECT max(passed_ts) FROM stop_passage WHERE passed_ts > now() - INTERVAL '2 days')));
+  END IF;
   IF t IS NULL THEN RETURN 0; END IF;
-  local_ts := t AT TIME ZONE 'America/New_York';
-  hr := extract(hour FROM local_ts);
-  dt := CASE WHEN extract(isodow FROM local_ts) IN (6, 7) THEN 'cuối tuần' ELSE 'ngày thường' END;
 
   CREATE TEMP TABLE IF NOT EXISTS _cur (kind text, subject text, route_id text, vehicle_id text, trip_id text,
                                         value double precision, detail text, hold interval) ON COMMIT DROP;
   TRUNCATE _cur;
 
-  -- 1, 2: trễ theo tuyến và theo xe (chuyến hiện tại của xe đang chạy, như dashboard)
-  WITH v AS (SELECT DISTINCT ON (vehicle_id) vehicle_id, trip_id, route_id
-             FROM vehicle_position WHERE ts > t - INTERVAL '5 minutes' AND ts <= t ORDER BY vehicle_id, ts DESC),
-       -- độ trễ thực tế tại trạm vừa qua của chuyến hiện tại; chuyến chưa qua trạm nào thì chưa tính
-       d AS (SELECT DISTINCT ON (trip_id) trip_id, delay_sec FROM stop_passage
-             WHERE passed_ts > t - INTERVAL '3 hours' AND passed_ts <= t AND scheduled_ts > t - INTERVAL '8 hours'
-             ORDER BY trip_id, passed_ts DESC),
-       r AS (SELECT v.vehicle_id, v.trip_id, v.route_id, d.delay_sec FROM v JOIN d USING (trip_id)),
-       ra AS (SELECT route_id, count(*) AS n, sum(delay_sec)::float8 AS s FROM r GROUP BY route_id),
-       base AS (SELECT ra.route_id,
-                       -- tuyến tần suất cao MBTA đo theo giãn cách, ít điểm theo lịch: thiếu giờ này thì lấy TB cả ngày của tuyến
-                       coalesce(b.avg_delay_sec,
-                                (SELECT sum(n * avg_delay_sec) / sum(n) FROM report_route_hour
-                                 WHERE route_id = ra.route_id AND day_type = dt),
-                                (SELECT avg(avg_delay_sec) FROM report_route_hour WHERE day_type = dt AND hour = hr),
-                                0) AS baseline
-                FROM ra LEFT JOIN report_route_hour b ON b.route_id = ra.route_id AND b.day_type = dt AND b.hour = hr)
+  -- 1, 2: trễ theo tuyến và theo xe
+  WITH f AS MATERIALIZED (SELECT * FROM fleet_at(t))
   INSERT INTO _cur
-  SELECT 'route_abnormal', ra.route_id, ra.route_id, NULL, NULL, ra.s / ra.n - base.baseline,
-         format('Trễ TB %s phút, thường lệ %s phút (%s xe đang chạy)',
-                round((ra.s / ra.n / 60)::numeric, 1), round((base.baseline / 60)::numeric, 1), ra.n), INTERVAL '0'
-  FROM ra JOIN base USING (route_id)
-  WHERE ra.n >= 3 AND ra.s / ra.n - base.baseline >= 900
+  SELECT 'route_abnormal', f.route_id, f.route_id, NULL, NULL, max(f.route_avg_sec - f.usual_sec),
+         format('TB %s xe có số đo trễ %s phút; thường lệ giờ này %s phút', max(f.n_route), phut(max(f.route_avg_sec)),
+                phut(max(f.usual_sec))), INTERVAL '0'
+  FROM f WHERE f.route_abnormal GROUP BY f.route_id
   UNION ALL
-  SELECT 'vehicle_late', r.vehicle_id, r.route_id, r.vehicle_id, r.trip_id, r.delay_sec - x.ref,
-         format('Trễ %s phút, TB các xe khác cùng tuyến %s phút', round(r.delay_sec / 60.0, 1), round((x.ref / 60)::numeric, 1)),
-         INTERVAL '3 minutes'
-  FROM r JOIN ra USING (route_id) JOIN base USING (route_id),
-       LATERAL (SELECT CASE WHEN ra.n > 1 THEN (ra.s - r.delay_sec) / (ra.n - 1) ELSE base.baseline END AS ref) x
-  WHERE r.delay_sec - x.ref >= 900;
+  SELECT 'vehicle_late', f.vehicle_id, f.route_id, f.vehicle_id, f.trip_id, f.delay_sec - f.ref_sec,
+         compare_note(f.delay_sec, f.ref_kind, f.n_other, f.ref_sec), INTERVAL '3 minutes'
+  FROM f WHERE f.is_late;
 
   -- 3: đứng yên (khung bao các vị trí trong 10 phút < 50 m)
   WITH w AS (SELECT vehicle_id, max(trip_id) AS trip_id, max(route_id) AS route_id,
@@ -233,14 +213,17 @@ BEGIN
     AND w.max_seq < coalesce((SELECT last_stop_sequence FROM trip_last_stop s WHERE s.trip_id = w.trip_id), 2147483647)
     AND EXISTS (SELECT 1 FROM delay_event e WHERE e.trip_id = w.trip_id AND e.ts > t - INTERVAL '5 minutes' AND e.ts <= t);
 
-  -- 4: mất tín hiệu (vị trí cuối 5–60 phút trước, lúc đó đang giữa hành trình)
+  -- 4: mất tín hiệu (vị trí cuối 5–60 phút trước, lúc đó đang giữa hành trình). Nguồn dữ liệu bị ngắt (bộ thu dừng, máy ngủ,
+  -- mất mạng: 2 phút liền không xe nào có vị trí) thì không kết luận cho xe thấy lần cuối trước chỗ ngắt.
+  SELECT max(x) INTO feed_from FROM generate_series(t - INTERVAL '60 minutes', t, INTERVAL '1 minute') x
+  WHERE NOT EXISTS (SELECT 1 FROM vehicle_position p WHERE p.ts > x - INTERVAL '2 minutes' AND p.ts <= x);
   INSERT INTO _cur
   SELECT 'signal_lost', l.vehicle_id, l.route_id, l.vehicle_id, l.trip_id, extract(epoch FROM t - l.ts) / 60,
          format('Không có vị trí mới %s phút, lần cuối ở trạm thứ %s', round(extract(epoch FROM t - l.ts) / 60), l.current_stop_sequence),
          INTERVAL '0'
   FROM (SELECT DISTINCT ON (vehicle_id) vehicle_id, trip_id, route_id, ts, current_stop_sequence
         FROM vehicle_position WHERE ts > t - INTERVAL '60 minutes' AND ts <= t ORDER BY vehicle_id, ts DESC) l
-  WHERE l.ts <= t - INTERVAL '5 minutes' AND l.current_stop_sequence > 1
+  WHERE l.ts <= t - INTERVAL '5 minutes' AND l.current_stop_sequence > 1 AND l.ts > coalesce(feed_from, '-infinity')
     AND l.current_stop_sequence < coalesce((SELECT last_stop_sequence FROM trip_last_stop s WHERE s.trip_id = l.trip_id), 2147483647) - 2
     AND EXISTS (SELECT 1 FROM delay_event e WHERE e.trip_id = l.trip_id
                 AND e.ts BETWEEN l.ts - INTERVAL '3 minutes' AND l.ts + INTERVAL '1 minute');
@@ -282,8 +265,11 @@ RETURNS integer LANGUAGE plpgsql AS $fn$
 DECLARE t timestamptz := a; n int := 0;
 BEGIN
   WHILE t <= b LOOP
-    PERFORM refresh_alerts(t);
-    t := t + step; n := n + 1;
+    -- bỏ qua đoạn nguồn dữ liệu bị ngắt: stream cũng không đánh giá lúc không có vị trí mới
+    IF EXISTS (SELECT 1 FROM vehicle_position p WHERE p.ts > t - INTERVAL '2 minutes' AND p.ts <= t) THEN
+      PERFORM refresh_alerts(t); n := n + 1;
+    END IF;
+    t := t + step;
   END LOOP;
   RETURN n;
 END

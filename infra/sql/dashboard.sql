@@ -65,9 +65,118 @@ CREATE OR REPLACE FUNCTION passage_status(d integer, trip text) RETURNS text LAN
               WHEN EXISTS (SELECT 1 FROM trip_last_stop t WHERE t.trip_id = trip) THEN 'on_time'
               ELSE 'unknown' END $$;
 
+-- Mức trễ TB lịch sử theo ô (tuyến, loại ngày, giờ): năm ngoái và mọi năm đã batch (report_route_hour_year, Spark Batch).
+-- Ô thiếu (tuyến tần suất cao MBTA đo theo giãn cách) thì dùng TB cả ngày của tuyến cùng loại ngày.
+CREATE OR REPLACE VIEW baseline_cell AS
+WITH y AS (SELECT extract(year FROM now())::int - 1 AS last_year),
+cell AS (SELECT route_id, day_type, hour,
+                sum(n * avg_delay_sec) FILTER (WHERE year = (SELECT last_year FROM y))
+                  / nullif(sum(n) FILTER (WHERE year = (SELECT last_year FROM y)), 0) AS last_year_sec,
+                sum(n * avg_delay_sec) / nullif(sum(n), 0) AS all_years_sec
+         FROM report_route_hour_year GROUP BY 1, 2, 3),
+rt AS (SELECT route_id, day_type,
+              sum(n * avg_delay_sec) FILTER (WHERE year = (SELECT last_year FROM y))
+                / nullif(sum(n) FILTER (WHERE year = (SELECT last_year FROM y)), 0) AS last_year_sec,
+              sum(n * avg_delay_sec) / nullif(sum(n), 0) AS all_years_sec
+       FROM report_route_hour_year GROUP BY 1, 2)
+SELECT rt.route_id, rt.day_type, h AS hour,
+       coalesce(cell.last_year_sec, rt.last_year_sec) AS last_year_sec,
+       coalesce(cell.all_years_sec, rt.all_years_sec) AS all_years_sec
+FROM rt CROSS JOIN generate_series(0, 23) h
+LEFT JOIN cell ON cell.route_id = rt.route_id AND cell.day_type = rt.day_type AND cell.hour = h;
+
+-- ===== MỘT NGUỒN DUY NHẤT cho "xe nào đang chạy, trễ bao nhiêu, so với ai" tại thời điểm c (quyết định 15/12).
+-- Cảnh báo (refresh_alerts), bản đồ, các bảng "Data cục bộ", bảng đối chiếu và biểu đồ cấu thành đều gọi fleet_at(c), nên
+-- cùng một thời điểm thì mọi chỗ ra cùng con số và tự kiểm tra chéo được.
+-- - Xe đang chạy: có vị trí trong 5 phút trước c (một xe một dòng, vị trí mới nhất).
+-- - delay_sec: độ trễ THỰC TẾ ở trạm vừa qua của chuyến hiện tại; NULL = chưa qua trạm nào, KHÔNG tính vào trung bình.
+-- - So sánh: từ 2 xe KHÁC cùng tuyến có số đo trở lên -> TB các xe đó (ref_kind 'others'); ít hơn -> mức thường lệ các năm
+--   của tuyến, cùng giờ và loại ngày (baseline_cell, ref_kind 'usual'); không có cả hai -> không kết luận (NULL).
+-- - is_late (trễ bất thường): trễ trên 10 phút VÀ hơn mức so sánh >= 15 phút.
+-- - route_abnormal: >= 3 xe có số đo và TB tuyến hơn mức thường lệ >= 15 phút.
+DROP FUNCTION IF EXISTS open_alerts_at(timestamptz);
+DROP FUNCTION IF EXISTS fleet_at(timestamptz);
+CREATE FUNCTION fleet_at(c timestamptz)
+RETURNS TABLE (vehicle_id text, trip_id text, route_id text, lat double precision, lon double precision, ts timestamptz, up integer,
+               delay_sec integer, stop_id text, passed_ts timestamptz, n_route integer, route_avg_sec double precision,
+               n_other integer, other_avg_sec double precision, usual_sec double precision, ref_kind text,
+               ref_sec double precision, is_late boolean, route_abnormal boolean)
+LANGUAGE sql STABLE AS $$
+WITH cur AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts,
+                    -- trạm sắp tới: đang đỗ ở k -> k+1; đang tới k -> k
+                    CASE WHEN p.current_status = 'STOPPED_AT' THEN p.current_stop_sequence + 1 ELSE p.current_stop_sequence END AS up
+             FROM vehicle_position p WHERE p.ts > c - INTERVAL '5 minutes' AND p.ts <= c
+             ORDER BY p.vehicle_id, p.ts DESC),
+r AS (SELECT cur.*, d.delay_sec, d.stop_id, d.passed_ts,
+             count(d.delay_sec) OVER rt AS n, sum(d.delay_sec) OVER rt AS s
+      FROM cur LEFT JOIN LATERAL trip_passage(cur.trip_id, c) d ON true WINDOW rt AS (PARTITION BY cur.route_id)),
+b AS MATERIALIZED (SELECT route_id, all_years_sec FROM baseline_cell
+                   WHERE hour = extract(hour FROM c AT TIME ZONE 'America/New_York')
+                     AND day_type = CASE WHEN extract(isodow FROM c AT TIME ZONE 'America/New_York') IN (6, 7)
+                                         THEN 'cuối tuần' ELSE 'ngày thường' END),
+o AS (SELECT r.*, b.all_years_sec AS usual, r.n - (r.delay_sec IS NOT NULL)::int AS no,
+             (r.s - coalesce(r.delay_sec, 0))::float8 / nullif(r.n - (r.delay_sec IS NOT NULL)::int, 0) AS oavg
+      FROM r LEFT JOIN b ON b.route_id = r.route_id),
+k AS (SELECT o.*, CASE WHEN delay_sec IS NULL THEN NULL WHEN no >= 2 THEN 'others' WHEN usual IS NOT NULL THEN 'usual' END AS kind FROM o)
+SELECT k.vehicle_id, k.trip_id, k.route_id, k.lat, k.lon, k.ts, k.up, k.delay_sec, k.stop_id, k.passed_ts,
+       k.n::int, k.s::float8 / nullif(k.n, 0), k.no::int, k.oavg, k.usual, k.kind, x.ref,
+       coalesce(k.delay_sec > 600 AND k.delay_sec - x.ref >= 900, false),
+       coalesce(k.n >= 3 AND k.s::float8 / nullif(k.n, 0) - k.usual >= 900, false)
+FROM k, LATERAL (SELECT CASE k.kind WHEN 'others' THEN k.oavg WHEN 'usual' THEN k.usual END AS ref) x
+$$;
+
+CREATE OR REPLACE FUNCTION phut(sec double precision) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$
+  SELECT round((sec / 60)::numeric, 1) $$;
+
+-- Câu giải thích so sánh của một xe, dùng chung cho cảnh báo, khung thông tin trên bản đồ và bảng đối chiếu.
+-- Chênh lệch = hiệu của hai số đã làm tròn đang hiện, để người xem tự trừ ra đúng số đó.
+CREATE OR REPLACE FUNCTION compare_note(delay_sec integer, ref_kind text, n_other integer, ref_sec double precision)
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN delay_sec IS NULL THEN 'Chưa qua trạm nào của chuyến này: chưa có số đo, không tính vào TB tuyến'
+    WHEN ref_kind = 'others' THEN format('Trễ %s phút; TB %s xe khác cùng tuyến %s phút; chênh %s phút',
+                                         phut(delay_sec), n_other, phut(ref_sec), phut(delay_sec) - phut(ref_sec))
+    WHEN ref_kind = 'usual' THEN format('Trễ %s phút; thường lệ của tuyến giờ này %s phút; chênh %s phút (so với thường lệ vì chỉ có %s xe khác có số đo)',
+                                        phut(delay_sec), phut(ref_sec), phut(delay_sec) - phut(ref_sec), n_other)
+    ELSE format('Trễ %s phút; không có xe khác hay số liệu các năm để so', phut(delay_sec)) END $$;
+
+-- Cảnh báo đang mở tại c, đã XÁC NHẬN LẠI tại c: bảng alert cho biết sự việc kéo dài từ lúc nào, còn điều kiện và nội dung
+-- tính lại tại c. Trễ bất thường chỉ hiện từ khi đã kéo dài 3 phút (started_at ghi lùi về lúc bắt đầu): trực tiếp và phát
+-- lại cùng một thời điểm ra cùng kết quả. Cảnh báo chờ đóng (điều kiện đã hết, bảng alert đợi 2 phút) không hiện nữa, để số trên màn hình luôn khớp.
+CREATE FUNCTION open_alerts_at(c timestamptz)
+RETURNS TABLE (kind text, subject text, route_id text, vehicle_id text, trip_id text, started_at timestamptz, detail text)
+LANGUAGE sql STABLE AS $$
+WITH a AS (SELECT * FROM alert x WHERE x.started_at <= c
+             AND ((x.ended_at IS NULL AND x.updated_at > c - INTERVAL '5 minutes') OR x.ended_at >= c)),
+f AS MATERIALIZED (SELECT * FROM fleet_at(c))
+SELECT a.kind, a.subject, f.route_id, f.vehicle_id, f.trip_id, a.started_at,
+       compare_note(f.delay_sec, f.ref_kind, f.n_other, f.ref_sec)
+FROM a JOIN f ON f.vehicle_id = a.subject WHERE a.kind = 'vehicle_late' AND f.is_late AND a.started_at <= c - INTERVAL '3 minutes'
+UNION ALL
+SELECT a.kind, a.subject, a.subject, NULL, NULL, a.started_at,
+       format('TB %s xe có số đo trễ %s phút; thường lệ giờ này %s phút; chênh %s phút',
+              r.n, phut(r.av), phut(r.us), phut(r.av) - phut(r.us))
+FROM a JOIN (SELECT f.route_id, max(f.n_route) AS n, max(f.route_avg_sec) AS av, max(f.usual_sec) AS us
+             FROM f WHERE f.route_abnormal GROUP BY 1) r ON r.route_id = a.subject
+WHERE a.kind = 'route_abnormal'
+UNION ALL
+SELECT a.kind, a.subject, f.route_id, f.vehicle_id, f.trip_id, a.started_at,
+       format('Di chuyển %s m trong 10 phút, đang ở trạm thứ %s', round(e.m::numeric), e.seq)
+FROM a JOIN f ON f.vehicle_id = a.subject,
+LATERAL (SELECT sqrt(power((max(p.lat) - min(p.lat)) * 111320, 2)
+                     + power((max(p.lon) - min(p.lon)) * 111320 * cos(radians(avg(p.lat))), 2)) AS m, max(p.current_stop_sequence) AS seq
+         FROM vehicle_position p WHERE p.vehicle_id = a.subject AND p.ts > c - INTERVAL '10 minutes' AND p.ts <= c) e
+WHERE a.kind = 'stationary' AND e.m < 50
+UNION ALL
+SELECT a.kind, a.subject, l.route_id, a.subject, l.trip_id, a.started_at,
+       format('Không có vị trí mới %s phút, lần cuối ở trạm thứ %s', round(extract(epoch FROM c - l.ts) / 60), l.current_stop_sequence)
+FROM a, LATERAL (SELECT p.route_id, p.trip_id, p.ts, p.current_stop_sequence FROM vehicle_position p
+                 WHERE p.vehicle_id = a.subject AND p.ts > c - INTERVAL '70 minutes' AND p.ts <= c ORDER BY p.ts DESC LIMIT 1) l
+WHERE a.kind = 'signal_lost' AND l.ts <= c - INTERVAL '5 minutes'
+$$;
+
 -- Điểm trên bản đồ: ảnh chụp tại thời điểm c = giờ đang xem (trực tiếp: bây giờ; phát lại: giờ đang phát). Mỗi xe một
--- điểm: vị trí mới nhất trong 5 phút trước c; xe đang mất tín hiệu ở vị trí cuối đã biết. Cảnh báo "đang mở tại c":
--- bắt đầu trước c và (chưa đóng, còn được cập nhật trong 5 phút trước c, hoặc đóng sau c).
+-- điểm (fleet_at): vị trí mới nhất trong 5 phút trước c; xe đang mất tín hiệu ở vị trí cuối đã biết. Cờ: open_alerts_at(c).
+-- note: câu so sánh với các xe cùng tuyến (compare_note) để kiểm tra chéo.
 -- Độ trễ/màu: THỰC TẾ (trip_passage). Dự đoán (delay_event) chỉ để hiện trạm kế tiếp + giờ dự kiến: bản tin mới nhất
 -- trước thời điểm của vị trí xe, và chỉ khi trạm dự đoán chưa bị xe đi qua (trạm sắp tới: đang tới k -> k; đang đỗ k -> k+1;
 -- sửa 15/12: trước đó hay hiện trạm xe đã qua và "0 phút").
@@ -76,16 +185,11 @@ DROP FUNCTION IF EXISTS map_points(timestamptz, timestamptz, text[], text[], tex
 CREATE FUNCTION map_points(t_from timestamptz, t_to timestamptz, routes text[], vehicles text[], statuses text[])
 RETURNS TABLE (ts timestamptz, lat double precision, lon double precision, vehicle_id text, route_id text,
                delay_min numeric, status text, abnormal boolean, stationary boolean,
-               passed_stop text, passed_at timestamptz, next_stop text, next_eta timestamptz, at_ts timestamptz)
+               passed_stop text, passed_at timestamptz, next_stop text, next_eta timestamptz, at_ts timestamptz, note text)
 LANGUAGE sql STABLE AS $$
 WITH w AS (SELECT live, t1 AS c FROM view_window(t_from, t_to)),
-act AS (SELECT a.vehicle_id, a.kind FROM alert a, w
-        WHERE a.vehicle_id IS NOT NULL AND a.started_at <= w.c
-          AND ((a.ended_at IS NULL AND a.updated_at > w.c - INTERVAL '5 minutes') OR a.ended_at >= w.c)),
-cur AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts,
-               CASE WHEN p.current_status = 'STOPPED_AT' THEN p.current_stop_sequence + 1 ELSE p.current_stop_sequence END AS up
-        FROM vehicle_position p, w WHERE p.ts > w.c - INTERVAL '5 minutes' AND p.ts <= w.c
-        ORDER BY p.vehicle_id, p.ts DESC),
+act AS MATERIALIZED (SELECT a.vehicle_id, a.kind FROM w, open_alerts_at(w.c) a WHERE a.vehicle_id IS NOT NULL),
+cur AS MATERIALIZED (SELECT f.* FROM w, fleet_at(w.c) f),
 lost AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, p.lat, p.lon, p.ts
          FROM w, vehicle_position p JOIN act a ON a.vehicle_id = p.vehicle_id AND a.kind = 'signal_lost'
          WHERE p.ts > w.c - INTERVAL '70 minutes' AND p.ts <= w.c AND p.vehicle_id NOT IN (SELECT vehicle_id FROM cur)
@@ -93,26 +197,27 @@ lost AS (SELECT DISTINCT ON (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id, 
 pts AS (
   -- chuyến chưa qua trạm nào: có trong lịch đang nạp (trip_last_stop) = Đúng giờ; không có = Không rõ khi lịch đó còn phủ
   -- giờ đang xem (trực tiếp hoặc trong 1 ngày qua); ngày cũ hơn không còn lịch để so nên coi là Đúng giờ
-  SELECT c.ts, c.lat, c.lon, c.vehicle_id, c.route_id, d.delay_sec,
-         CASE WHEN d.delay_sec IS NOT NULL OR w.live OR w.c > now() - INTERVAL '1 day' THEN passage_status(d.delay_sec, c.trip_id)
+  SELECT c.ts, c.lat, c.lon, c.vehicle_id, c.route_id, c.delay_sec,
+         CASE WHEN c.delay_sec IS NOT NULL OR w.live OR w.c > now() - INTERVAL '1 day' THEN passage_status(c.delay_sec, c.trip_id)
               WHEN c.trip_id IS NOT NULL THEN 'on_time' ELSE 'unknown' END AS status,
-         d.stop_id AS passed_stop, d.passed_ts AS passed_at, n.stop_id AS next_stop, n.predicted_ts AS next_eta
+         c.stop_id AS passed_stop, c.passed_ts AS passed_at, n.stop_id AS next_stop, n.predicted_ts AS next_eta,
+         compare_note(c.delay_sec, c.ref_kind, c.n_other, c.ref_sec) AS note
   FROM w, cur c
-  LEFT JOIN LATERAL trip_passage(c.trip_id, c.ts) d ON true
   LEFT JOIN LATERAL (SELECT e.stop_id, e.predicted_ts FROM (
                        SELECT e.stop_id, e.predicted_ts, e.stop_sequence FROM delay_event e
                        WHERE e.trip_id = c.trip_id AND e.ts <= c.ts AND e.ts > c.ts - INTERVAL '10 minutes'
                        ORDER BY e.ts DESC LIMIT 1) e
                      WHERE e.stop_sequence >= c.up) n ON true
   UNION ALL
-  SELECT l.ts, l.lat, l.lon, l.vehicle_id, l.route_id, NULL, 'lost', NULL, NULL, NULL, NULL FROM lost l),
+  SELECT l.ts, l.lat, l.lon, l.vehicle_id, l.route_id, NULL, 'lost', NULL, NULL, NULL, NULL,
+         'Đang mất kết nối: không tính vào TB tuyến' FROM lost l),
 flagged AS (
   SELECT p.*,
          p.status <> 'lost' AND EXISTS (SELECT 1 FROM act a WHERE a.vehicle_id = p.vehicle_id AND a.kind = 'vehicle_late') AS abnormal,
          p.status <> 'lost' AND EXISTS (SELECT 1 FROM act a WHERE a.vehicle_id = p.vehicle_id AND a.kind = 'stationary') AS stationary
   FROM pts p WHERE pick(routes, p.route_id) AND pick(vehicles, p.vehicle_id))
 SELECT f.ts, f.lat, f.lon, f.vehicle_id, f.route_id, round(f.delay_sec / 60.0, 1), f.status, f.abnormal, f.stationary,
-       coalesce(sp.stop_name, f.passed_stop), f.passed_at, coalesce(sn.stop_name, f.next_stop), f.next_eta, w.c
+       coalesce(sp.stop_name, f.passed_stop), f.passed_at, coalesce(sn.stop_name, f.next_stop), f.next_eta, w.c, f.note
 FROM w, flagged f
 LEFT JOIN gtfs_stop sp ON sp.stop_id = f.passed_stop
 LEFT JOIN gtfs_stop sn ON sn.stop_id = f.next_stop
@@ -135,25 +240,6 @@ LANGUAGE sql STABLE AS $$
          'abnormal' = ANY(statuses) AND had_alert(e.vehicle_id, 'vehicle_late', e.passed_ts),
          'stationary' = ANY(statuses) AND had_alert(e.vehicle_id, 'stationary', e.passed_ts)))
 $$;
--- Mức trễ TB lịch sử theo ô (tuyến, loại ngày, giờ): năm ngoái và mọi năm đã batch (report_route_hour_year, Spark Batch).
--- Ô thiếu (tuyến tần suất cao MBTA đo theo giãn cách) thì dùng TB cả ngày của tuyến cùng loại ngày.
-CREATE OR REPLACE VIEW baseline_cell AS
-WITH y AS (SELECT extract(year FROM now())::int - 1 AS last_year),
-cell AS (SELECT route_id, day_type, hour,
-                sum(n * avg_delay_sec) FILTER (WHERE year = (SELECT last_year FROM y))
-                  / nullif(sum(n) FILTER (WHERE year = (SELECT last_year FROM y)), 0) AS last_year_sec,
-                sum(n * avg_delay_sec) / nullif(sum(n), 0) AS all_years_sec
-         FROM report_route_hour_year GROUP BY 1, 2, 3),
-rt AS (SELECT route_id, day_type,
-              sum(n * avg_delay_sec) FILTER (WHERE year = (SELECT last_year FROM y))
-                / nullif(sum(n) FILTER (WHERE year = (SELECT last_year FROM y)), 0) AS last_year_sec,
-              sum(n * avg_delay_sec) / nullif(sum(n), 0) AS all_years_sec
-       FROM report_route_hour_year GROUP BY 1, 2)
-SELECT rt.route_id, rt.day_type, h AS hour,
-       coalesce(cell.last_year_sec, rt.last_year_sec) AS last_year_sec,
-       coalesce(cell.all_years_sec, rt.all_years_sec) AS all_years_sec
-FROM rt CROSS JOIN generate_series(0, 23) h
-LEFT JOIN cell ON cell.route_id = rt.route_id AND cell.day_type = rt.day_type AND cell.hour = h;
 
 -- So sánh TB hiện tại với năm ngoái và mọi năm, theo nhóm: 'route' | 'hour' | 'total'.
 -- Mức lịch sử lấy cùng tuyến, cùng loại ngày, cùng giờ với từng bản ghi hiện tại (trọng số = số bản ghi), để so công bằng.
@@ -179,9 +265,9 @@ CREATE FUNCTION map_flags(k text, t_from timestamptz, t_to timestamptz, routes t
 RETURNS TABLE (lat double precision, lon double precision, vehicle_id text, route_id text, alert text, detail text)
 LANGUAGE sql STABLE AS $$
   SELECT m.lat, m.lon, m.vehicle_id, m.route_id, status_label(CASE k WHEN 'vehicle_late' THEN 'abnormal' ELSE k END),
-         (SELECT a.detail FROM alert a WHERE a.vehicle_id = m.vehicle_id AND a.kind = k AND a.started_at <= m.at_ts
-          ORDER BY a.started_at DESC LIMIT 1)
+         a.detail
   FROM map_points(t_from, t_to, routes, vehicles, statuses) m
+  JOIN (SELECT o.* FROM view_window(t_from, t_to) w, open_alerts_at(w.t1) o) a ON a.vehicle_id = m.vehicle_id AND a.kind = k
   WHERE CASE k WHEN 'vehicle_late' THEN m.abnormal ELSE m.stationary END
 $$;
 
@@ -203,7 +289,6 @@ CREATE OR REPLACE FUNCTION record_status_snapshot(m timestamptz) RETURNS void LA
          count(*)
   FROM map_points(m, m, array['__all'], array['__all'], array['__all']) GROUP BY 2
   UNION ALL
-  SELECT m, 'route_abnormal', count(*) FROM alert a
-  WHERE a.kind = 'route_abnormal' AND a.started_at <= m
-    AND ((a.ended_at IS NULL AND a.updated_at > m - INTERVAL '5 minutes') OR a.ended_at >= m);
+  SELECT m, 'route_abnormal', count(*) FROM open_alerts_at(m) a WHERE a.kind = 'route_abnormal'
+  HAVING EXISTS (SELECT 1 FROM vehicle_position p WHERE p.ts > m - INTERVAL '5 minutes' AND p.ts <= m);  -- không có dữ liệu: để trống
 $$;

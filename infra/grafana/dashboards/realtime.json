@@ -75,7 +75,7 @@
     "label": "Tuyến",
     "refresh": 2,
     "definition": "tuyến có dữ liệu; ❗ = bất thường",
-    "query": "with r as (select distinct route_id from stop_passage\n                where scheduled_ts > (case when ${play} = 0 then now() else to_timestamp(${play}) end) - interval '1 day'),\n     ab as (select route_id from alert where kind = 'route_abnormal' and ended_at is null\n            and updated_at > now() - interval '5 minutes')\nselect route_id || case when route_id in (select route_id from ab) then '  ❗ Bất thường' else '' end as __text,\n       route_id as __value\nfrom r order by route_id in (select route_id from ab) desc, lpad(regexp_replace(route_id, '\\D', '', 'g'), 4, '0'), route_id"
+    "query": "with r as (select distinct route_id from stop_passage\n                where scheduled_ts > (case when ${play} = 0 then now() else to_timestamp(${play}) end) - interval '1 day'),\n     ab as (select route_id from open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))) where kind = 'route_abnormal')\nselect route_id || case when route_id in (select route_id from ab) then '  ❗ Bất thường' else '' end as __text,\n       route_id as __value\nfrom r order by route_id in (select route_id from ab) desc, lpad(regexp_replace(route_id, '\\D', '', 'g'), 4, '0'), route_id"
    },
    {
     "type": "query",
@@ -174,7 +174,7 @@
    "id": 101,
    "type": "stat",
    "title": "Số xe theo trạng thái (theo bộ lọc)",
-   "description": "Số xe đang ở mỗi trạng thái tại thời điểm đang xem (trực tiếp: bây giờ; phát lại: giờ đang phát). Sớm: sớm hơn lịch trên 5 phút; Đúng giờ: ±5 phút; Trễ nhẹ: 5–10 phút; Trễ nghiêm trọng: trên 10 phút; Trễ bất thường: trễ hơn TB các xe khác cùng tuyến trên 15 phút (liên tục 3 phút); Đứng yên: di chuyển dưới 50 m trong 10 phút; Mất kết nối: không có vị trí mới quá 5 phút (ưu tiên hơn mọi trạng thái khác); Độ trễ là độ trễ thực tế tại trạm xe vừa qua; xe chưa qua trạm nào của chuyến tính là Đúng giờ. Không rõ: chuyến không có trong lịch (vd chuyến tăng cường). Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
+   "description": "Số xe đang ở mỗi trạng thái tại thời điểm đang xem (trực tiếp: bây giờ; phát lại: giờ đang phát). Sớm: sớm hơn lịch trên 5 phút; Đúng giờ: ±5 phút; Trễ nhẹ: 5–10 phút; Trễ nghiêm trọng: trên 10 phút; Trễ bất thường: trễ trên 10 phút và hơn TB các xe khác cùng tuyến từ 15 phút (dưới 2 xe khác thì so với thường lệ các năm), liên tục 3 phút, xem bảng đối chiếu; Đứng yên: di chuyển dưới 50 m trong 10 phút; Mất kết nối: không có vị trí mới quá 5 phút (ưu tiên hơn mọi trạng thái khác); Độ trễ là độ trễ thực tế tại trạm xe vừa qua; xe chưa qua trạm nào của chuyến tính là Đúng giờ. Không rõ: chuyến không có trong lịch (vd chuyến tăng cường). Một xe có thể vừa trễ nghiêm trọng vừa trễ bất thường/đứng yên.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -388,7 +388,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       passed_stop as \"Trạm vừa qua\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \"Qua lúc\",\n       next_stop as \"Trạm kế tiếp (sắp tới)\",\n       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ\n       case when status = 'lost' then null\n            when next_eta is null then 'chưa có dự đoán mới'\n            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \"Dự kiến đến trạm kế tiếp\",\n       status_code(status) as \"Mã\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) order by ts"
+     "rawSql": "select lat as latitude, lon as longitude, vehicle_id as \"Xe\", route_id as \"Tuyến\",\n       to_char(ts at time zone 'America/New_York', 'DD/MM HH24:MI:SS') as \"Thời điểm (Boston)\",\n       delay_min as \"Trễ (phút)\", status_label(status) as \"Trạng thái\", note as \"So với xe cùng tuyến\",\n       concat_ws(', ', case when abnormal then 'Trễ bất thường' end, case when stationary then 'Đứng yên' end) as \"Cờ\",\n       passed_stop as \"Trạm vừa qua\", to_char(passed_at at time zone 'America/New_York', 'HH24:MI:SS') as \"Qua lúc\",\n       next_stop as \"Trạm kế tiếp (sắp tới)\",\n       -- tính từ thời điểm của vị trí xe đang hiện (dữ liệu trễ ~1 phút so với bây giờ), không từ bây giờ\n       case when status = 'lost' then null\n            when next_eta is null then 'chưa có dự đoán mới'\n            when next_eta <= ts then 'sắp đến (dự kiến ' || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            when next_eta < ts + interval '1 minute' then 'còn dưới 1 phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')'\n            else 'còn ' || round(extract(epoch from next_eta - ts) / 60) || ' phút ('\n                 || to_char(next_eta at time zone 'America/New_York', 'HH24:MI') || ')' end as \"Dự kiến đến trạm kế tiếp\",\n       status_code(status) as \"Mã\"\nfrom map_points(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}), array[$route]::text[], array[$vehicle]::text[], array[$status]::text[]) order by ts"
     },
     {
      "refId": "B",
@@ -772,7 +772,7 @@
    "id": 6,
    "type": "table",
    "title": "10 tuyến trễ nhất (xe đang chạy)",
-   "description": "Tại giờ đang xem: trung bình độ trễ thực tế của các xe đang chạy trên từng tuyến, tại trạm mỗi xe vừa qua.",
+   "description": "Tại giờ đang xem: trung bình độ trễ thực tế của các xe đang chạy trên tuyến, tại trạm mỗi xe vừa qua. Xe chưa qua trạm nào của chuyến thì chưa có số đo, không tính vào TB. Thường lệ: TB các năm của tuyến, cùng giờ và loại ngày. Tuyến bất thường: từ 3 xe có số đo và TB hơn thường lệ từ 15 phút.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -793,7 +793,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with w as (select t1 as c from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))),\nv as (select distinct on (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id\n      from vehicle_position p, w where p.ts > w.c - interval '5 minutes' and p.ts <= w.c order by p.vehicle_id, p.ts desc),\nd as (select distinct on (s.trip_id) s.trip_id, s.stop_id, s.delay_sec, s.scheduled_ts, s.passed_ts\n      from stop_passage s, w where s.passed_ts > w.c - interval '3 hours' and s.passed_ts <= w.c\n        and s.scheduled_ts > w.c - interval '8 hours' order by s.trip_id, s.passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", round(avg(delay_sec) / 60.0, 1) as \"Trễ TB (phút)\",\n       round(max(delay_sec) / 60.0, 1) as \"Trễ lớn nhất (phút)\", count(*) as \"Số xe\"\nfrom r group by route_id order by 2 desc limit 10"
+     "rawSql": "with f as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))))\nselect route_id as \"Tuyến\", phut(max(route_avg_sec)) as \"Trễ TB (phút)\", phut(max(delay_sec)) as \"Trễ lớn nhất (phút)\",\n       phut(max(usual_sec)) as \"Thường lệ (phút)\", count(delay_sec) as \"Số xe có số đo\", count(*) as \"Số xe đang chạy\"\nfrom f group by route_id having count(delay_sec) > 0 order by max(route_avg_sec) desc limit 10"
     }
    ],
    "fieldConfig": {
@@ -864,7 +864,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "with w as (select t1 as c from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))),\nv as (select distinct on (p.vehicle_id) p.vehicle_id, p.trip_id, p.route_id\n      from vehicle_position p, w where p.ts > w.c - interval '5 minutes' and p.ts <= w.c order by p.vehicle_id, p.ts desc),\nd as (select distinct on (s.trip_id) s.trip_id, s.stop_id, s.delay_sec, s.scheduled_ts, s.passed_ts\n      from stop_passage s, w where s.passed_ts > w.c - interval '3 hours' and s.passed_ts <= w.c\n        and s.scheduled_ts > w.c - interval '8 hours' order by s.trip_id, s.passed_ts desc),\nr as (select v.*, d.stop_id, d.delay_sec, d.scheduled_ts, d.passed_ts from v join d using (trip_id))\nselect route_id as \"Tuyến\", vehicle_id as \"Xe\", coalesce(s.stop_name, r.stop_id) as \"Trạm vừa qua\",\n       round(delay_sec / 60.0, 1) as \"Trễ (phút)\", to_char(scheduled_ts at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\"\nfrom r left join gtfs_stop s using (stop_id) where delay_sec > 300 order by delay_sec desc limit 50"
+     "rawSql": "with f as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))))\nselect f.route_id as \"Tuyến\", f.vehicle_id as \"Xe\", coalesce(s.stop_name, f.stop_id) as \"Trạm vừa qua\",\n       phut(f.delay_sec) as \"Trễ (phút)\",\n       to_char((f.passed_ts - make_interval(secs => f.delay_sec)) at time zone 'America/New_York', 'HH24:MI') as \"Lịch\",\n       to_char(f.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\"\nfrom f left join gtfs_stop s using (stop_id) where f.delay_sec > 300 order by f.delay_sec desc limit 50"
     }
    ],
    "options": {
@@ -875,7 +875,7 @@
    "id": 12,
    "type": "table",
    "title": "Cảnh báo đang mở",
-   "description": "Tại giờ đang xem: các cảnh báo đang mở lúc đó, mỗi sự việc một dòng; kéo dài tính tới giờ đang xem. Giờ Boston. Cảnh báo được đánh giá lại sau mỗi lô dữ liệu (~20 giây).",
+   "description": "Tại giờ đang xem: các cảnh báo đang mở, điều kiện và số liệu tính lại đúng tại giờ đó nên khớp với bản đồ và bảng đối chiếu bên dưới. Giờ Boston.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "timescaledb"
@@ -896,7 +896,7 @@
      "format": "table",
      "rawQuery": true,
      "editorMode": "code",
-     "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ nghiêm trọng' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Mất tín hiệu' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'DD/MM HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from least(coalesce(ended_at, updated_at), w.c) - started_at) / 60) as \"Kéo dài (phút)\",\n       detail as \"Chi tiết\"\nfrom alert a, (select t1 as c from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))) w\nwhere a.started_at <= w.c and ((a.ended_at is null and a.updated_at > w.c - interval '5 minutes') or a.ended_at >= w.c)\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
+     "rawSql": "select case kind when 'route_abnormal' then 'Tuyến trễ bất thường' when 'vehicle_late' then 'Xe trễ bất thường' when 'stationary' then 'Xe đứng yên' when 'signal_lost' then 'Xe mất kết nối' end as \"Loại\", route_id as \"Tuyến\", vehicle_id as \"Xe\",\n       to_char(started_at at time zone 'America/New_York', 'DD/MM HH24:MI') as \"Từ lúc\",\n       round(extract(epoch from (select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))) - started_at) / 60) as \"Kéo dài (phút)\", detail as \"Chi tiết\"\nfrom open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))\norder by array_position(array['route_abnormal', 'vehicle_late', 'stationary', 'signal_lost'], kind), started_at"
     }
    ],
    "options": {
@@ -921,7 +921,7 @@
             "color": "red",
             "index": 0
            },
-           "Xe trễ nghiêm trọng": {
+           "Xe trễ bất thường": {
             "color": "purple",
             "index": 1
            },
@@ -929,7 +929,7 @@
             "color": "yellow",
             "index": 2
            },
-           "Mất tín hiệu": {
+           "Xe mất kết nối": {
             "color": "#f2f2f2",
             "index": 3
            }
@@ -957,7 +957,104 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 480
+        "value": 700
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 14,
+   "type": "table",
+   "title": "Đối chiếu trễ bất thường: từng xe so với các xe cùng tuyến",
+   "description": "Để kiểm tra chéo. Bộ lọc Tuyến/Mã xe để All: hiện mọi xe của các tuyến đang có xe trễ bất thường; chọn tuyến hoặc xe: hiện mọi xe của tuyến đó. Trễ bất thường = trễ trên 10 phút VÀ hơn mức so sánh từ 15 phút, liên tục 3 phút. Mức so sánh: TB các xe KHÁC cùng tuyến có số đo (không gồm chính xe đó); dưới 2 xe khác thì dùng mức thường lệ các năm. Xe mất kết nối không tính.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "timescaledb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 66,
+    "w": 24,
+    "h": 11
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "timescaledb"
+     },
+     "format": "table",
+     "rawQuery": true,
+     "editorMode": "code",
+     "rawSql": "with f as materialized (select * from fleet_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed}))))), o as materialized (select * from open_alerts_at((select t1 from view_window(to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})))) where kind = 'vehicle_late'),\nflt as (select pick(array[$route]::text[], '__none') as all_r, pick(array[$vehicle]::text[], '__none') as all_v),\nrt as (select distinct f.route_id from f, flt\n       where case when not flt.all_v then pick(array[$vehicle]::text[], f.vehicle_id)\n                  when not flt.all_r then pick(array[$route]::text[], f.route_id)\n                  else f.vehicle_id in (select subject from o) end)\nselect f.route_id as \"Tuyến\", f.vehicle_id as \"Xe\", phut(f.delay_sec) as \"Trễ (phút)\",\n       coalesce(s.stop_name, f.stop_id) as \"Trạm vừa qua\", to_char(f.passed_ts at time zone 'America/New_York', 'HH24:MI') as \"Qua lúc\",\n       case when f.delay_sec is null then 'Không: chưa qua trạm nào' else 'Có' end as \"Tính vào TB tuyến\",\n       case f.ref_kind when 'others' then 'TB ' || f.n_other || ' xe khác cùng tuyến' when 'usual'\n            then 'Thường lệ các năm (chỉ ' || f.n_other || ' xe khác)' end as \"So với\",\n       phut(f.ref_sec) as \"Mức so sánh (phút)\", phut(f.delay_sec) - phut(f.ref_sec) as \"Chênh (phút)\",\n       case when f.vehicle_id in (select subject from o) then 'Trễ bất thường'\n            when f.is_late then 'Đủ điều kiện, chờ đủ 3 phút'\n            when f.delay_sec is null then 'Chưa có số đo'\n            when f.ref_kind is null then 'Không có gì để so'\n            when f.delay_sec <= 600 then 'Không: trễ chưa quá 10 phút'\n            else 'Không: chênh chưa tới 15 phút' end as \"Kết luận\"\nfrom f join rt using (route_id) left join gtfs_stop s using (stop_id)\norder by lpad(regexp_replace(f.route_id, '\\D', '', 'g'), 4, '0'), f.route_id, f.delay_sec desc nulls last"
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Kết luận"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 230
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "Trễ bất thường": {
+            "color": "red",
+            "index": 0
+           },
+           "Đủ điều kiện, chờ đủ 3 phút": {
+            "color": "orange",
+            "index": 1
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "So với"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 230
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Tính vào TB tuyến"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 190
        }
       ]
      }
@@ -967,11 +1064,11 @@
   {
    "id": 103,
    "type": "row",
-   "title": "Thống kê độ trễ — tất cả xe, tuyến (không theo bộ lọc)",
+   "title": "Thống kê độ trễ cộng dồn (trực tiếp: từ 0h hôm nay; phát lại: từ mốc đã chọn) — tất cả xe, tuyến",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 66,
+    "y": 77,
     "w": 24,
     "h": 1
    },
@@ -988,7 +1085,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 67,
+    "y": 78,
     "w": 8,
     "h": 10
    },
@@ -1068,7 +1165,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 67,
+    "y": 78,
     "w": 8,
     "h": 10
    },
@@ -1148,7 +1245,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 67,
+    "y": 78,
     "w": 8,
     "h": 10
    },
@@ -1220,11 +1317,11 @@
   {
    "id": 104,
    "type": "row",
-   "title": "Thống kê độ trễ — theo bộ lọc đang chọn (tuyến, mã xe, trạng thái)",
+   "title": "Thống kê độ trễ cộng dồn — theo bộ lọc đang chọn (tuyến, mã xe, trạng thái)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 77,
+    "y": 88,
     "w": 24,
     "h": 1
    },
@@ -1241,7 +1338,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 78,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1321,7 +1418,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 78,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1401,7 +1498,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 78,
+    "y": 89,
     "w": 8,
     "h": 10
    },
@@ -1477,7 +1574,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 88,
+    "y": 99,
     "w": 24,
     "h": 1
    },
@@ -1494,7 +1591,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 89,
+    "y": 100,
     "w": 8,
     "h": 10
    },
@@ -1571,7 +1668,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 89,
+    "y": 100,
     "w": 8,
     "h": 10
    },
@@ -1660,7 +1757,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 89,
+    "y": 100,
     "w": 8,
     "h": 10
    },
