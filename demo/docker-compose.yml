@@ -30,8 +30,9 @@ services:
       default:
         aliases: [timescaledb.busdelay.svc]   # cùng tên như trong cụm, để dùng chung infra/grafana/datasource.yaml
     healthcheck:
-      # demo.ready chỉ có khi nạp xong toàn bộ; -h: lúc đang nạp, Postgres chưa nghe cổng mạng
-      test: [CMD-SHELL, 'PGPASSWORD=$$(cat /files/postgres_password) psql -h 127.0.0.1 -U postgres -d busdelay -c "select 1 from demo.ready"']
+      # demo.ready chỉ có khi nạp xong toàn bộ; -h: lúc đang nạp, Postgres chưa nghe cổng mạng.
+      # Đã nghe cổng mà chưa có demo.ready = lần nạp đầu bị ngắt: dừng hẳn để lệnh up báo lỗi ngay, không chờ hết start_period
+      test: [CMD-SHELL, 'PGPASSWORD=$$(cat /files/postgres_password) psql -h 127.0.0.1 -U postgres -d busdelay -c "select 1 from demo.ready" || { pg_isready -q -h 127.0.0.1 && kill -INT 1; exit 1; }']
       interval: 5s
       start_period: 15m
     mem_limit: 1g
@@ -40,6 +41,7 @@ services:
     image: grafana/grafana:13.2.8
     depends_on:
       db: {condition: service_healthy}
+    restart: on-failure:5   # tải plugin lỗi vì mạng chập chờn thì thử lại
     # plugin biểu đồ: tải một lần (cần mạng), giữ trong ổ grafana
     entrypoint:
       - sh

@@ -33,7 +33,9 @@ docker compose down -v    # gỡ hẳn, xóa cả dữ liệu mẫu đã nạp
 
 - **Cổng 3000 đang bận:** tạo file `demo/.env` với một dòng `BUSDELAY_PORT=3001`, chạy lại, mở http://localhost:3001.
 - **Không tải được dữ liệu mẫu:** tải tay file ghi ở `SAMPLE_URL` trong [sample.env](sample.env), đặt vào thư mục `demo/data/` rồi chạy lại.
-- **Lần nạp đầu bị ngắt giữa chừng** (container `db` báo unhealthy): `docker compose down -v` rồi chạy lại từ đầu.
+- **Lần nạp đầu bị ngắt giữa chừng** (lệnh báo `dependency failed to start`, container `db` exited): `docker compose down -v` rồi chạy lại từ đầu.
+- **Lệnh chạy xong mà không mở được trang:** chờ khoảng nửa phút; vẫn không được thì xem `docker compose logs grafana`, thường do không tải được plugin biểu đồ (cần mạng), có mạng lại thì chạy `docker compose up -d`.
+- **Vừa cập nhật repo lên bản mới:** `docker compose down -v` rồi `docker compose up -d`, để database khớp với dashboard mới.
 - Xem thông báo lỗi: `docker compose logs`.
 
 Mật khẩu được sinh ngẫu nhiên trên từng máy, database không mở cổng ra ngoài, Grafana chỉ mở trên chính máy đó. Cần quyền quản trị Grafana thì đăng nhập `admin` với mật khẩu lấy bằng `docker compose exec grafana cat /files/grafana_admin_password`.

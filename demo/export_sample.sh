@@ -8,6 +8,8 @@ T1='2026-12-14 14:05 America/New_York'
 . demo/sample.env
 OUT=demo/data/$SAMPLE_FILE
 mkdir -p demo/data
+COUNTS=$(mktemp) SQL=$(mktemp)
+trap 'rm -f "$COUNTS" "$SQL"' EXIT
 in_db() { kubectl -n busdelay exec timescaledb-0 -- "$@"; }
 copy() {  # bảng, điều kiện
   local cols
@@ -16,6 +18,7 @@ copy() {  # bảng, điều kiện
   echo "COPY public.$1 ($cols) FROM stdin;"
   in_db psql -U postgres -d busdelay -v ON_ERROR_STOP=1 -c "COPY (SELECT $cols FROM public.$1 WHERE $2) TO STDOUT"
   echo '\.'
+  in_db psql -U postgres -d busdelay -Atc "select 'public.$1 ' || count(*) from public.$1 where $2" >> "$COUNTS"
 }
 export_all() {
   echo "-- Dữ liệu mẫu BusDelay, $T0 -> $T1. Nguồn: MBTA/MassDOT; thời tiết: Open-Meteo.com (CC BY 4.0)"
@@ -35,11 +38,12 @@ export_all() {
   in_db pg_dump -U postgres -d busdelay --no-owner --no-acl -t 'public.report_*' \
     -T public.report_route_hour -T public.report_route_hour_year
 }
-# bảng nào dừng trước T1 quá 2 phút thì dữ liệu chưa đủ: không xuất (16/12 từng thiếu 17 phút cuối của delay_event)
-late=$(in_db psql -U postgres -d busdelay -Atc "select b from (select 'vehicle_position' b, max(ts) m from vehicle_position where ts <= '$T1'
-  union all select 'delay_event', max(ts) from delay_event where ts <= '$T1'
-  union all select 'stop_passage', max(passed_ts) from stop_passage where passed_ts <= '$T1') x where m is null or m < '$T1'::timestamptz - interval '2 minutes'")
-[ -z "$late" ] || { echo "Dữ liệu chưa đủ tới $T1 ở bảng:" $late; exit 1; }
-export_all | gzip -9 -n > "$OUT"
+# kubectl exec làm rơi phần đuôi mà vẫn báo thành công khi bên nhận đọc chậm (nối thẳng vào gzip: hỏng 3/4 lần, 16/12):
+# ghi ra file trước, so số dòng với database, rồi mới nén
+export_all > "$SQL"
+missing=$(awk '/^COPY /{t=$2; n=0; f=1; next} f && $0=="\\."{print t, n; f=0; next} f{n++}
+  /PostgreSQL database dump complete/{print "pg_dump xong"}' "$SQL" | grep -vxFf - <(cat "$COUNTS"; echo "pg_dump xong") || true)
+[ -z "$missing" ] || { echo "File xuất bị thiếu dữ liệu, chạy lại. Số dòng đúng phải là:"; echo "$missing"; exit 1; }
+gzip -9 -n < "$SQL" > "$OUT"
 sed -i "s/^SAMPLE_SHA256=.*/SAMPLE_SHA256=$(sha256sum "$OUT" | cut -d' ' -f1)/" demo/sample.env
 ls -l "$OUT"; cat demo/sample.env
