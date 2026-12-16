@@ -129,7 +129,7 @@ order by __value = 0 desc, __value desc"""},
         # lúc bắt đầu phát: chỉ tính lại khi tải trang hoặc đổi mốc/tốc độ (tên biến trong chú thích để Grafana coi là phụ thuộc)
         {"name": "ghim", "type": "textbox", "hide": 2, "query": "", "current": {"text": "", "value": ""}},  # các xe đã ghim, cách nhau dấu phẩy
         {"name": "t_start", "type": "query", "datasource": DS, "refresh": 1, "hide": 2,
-         "query": "select extract(epoch from now())::bigint /* $play $speed */", "definition": "lúc bắt đầu phát"},
+         "query": "select extract(epoch from clock_timestamp())::bigint /* $play $speed */", "definition": "lúc bắt đầu phát"},
         multi | {"name": "route", "label": "Tuyến", "refresh": 2, "definition": "tuyến có dữ liệu; ❗ = bất thường",
                  # ❗ khi TB trễ hiện tại của tuyến cao hơn mức TB các năm cùng giờ, cùng loại ngày trên 15 phút
                  "query": f"""with r as (select distinct route_id from stop_passage

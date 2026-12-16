@@ -2,7 +2,11 @@
 
 Hệ thống theo dõi độ trễ xe buýt MBTA (Boston) theo thời gian thực và phân tích lịch sử. Đồ án môn Lưu trữ và xử lý dữ liệu lớn, Nhóm 15.
 
-Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured Streaming → TimescaleDB → Grafana; Kafka Connect → MinIO; Airflow + Spark Batch cho phân tích lịch sử; chạy trên k3s trong WSL2 (chưa dùng Docker để tiết kiệm RAM).
+Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured Streaming → TimescaleDB → Grafana; Kafka Connect → MinIO; Airflow + Spark Batch cho phân tích lịch sử; chạy trên k3s trong WSL2 (không cần Docker; Docker chỉ dùng cho gói xem thử).
+
+## Xem thử nhanh (chỉ cần Docker)
+
+Xem dashboard với dữ liệu mẫu 13–14/12/2026, không cần dựng cả hệ thống: vào thư mục `demo`, chạy `docker compose up -d`, mở http://localhost:3000. Chi tiết: [demo/README.md](demo/README.md).
 
 ## Trạng thái
 

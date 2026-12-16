@@ -206,8 +206,11 @@ if (S.snap && !document.querySelector('.bd-xe')) render();   // Grafana vẽ l�
 const mapTip = () => {
   for (const t of document.querySelectorAll(TIP + ' table')) {
     const th = [...t.querySelectorAll('th')].find((x) => x.textContent === 'Xe');
-    if (th && th.nextElementSibling) return { table: t, xe: th.nextElementSibling.textContent.trim() };
+    if (!th || !th.nextElementSibling) continue;
+    S.tipXe = th.nextElementSibling.textContent.trim() || S.tipXe;   // bản đồ làm mới thì Grafana xóa trắng bảng nổi đang mở: nhớ xe vừa hiện
+    return { table: t, xe: S.tipXe || '' };
   }
+  S.tipXe = '';
   return null;
 };
 const hint = () => {
@@ -227,7 +230,7 @@ const closeTip = () => {
 };
 const watch = new MutationObserver(() => { hint(); closeTip(); });
 const portal = document.querySelector(TIP);
-if (portal) watch.observe(portal, { childList: true, subtree: true });
+if (portal) watch.observe(portal, { childList: true, subtree: true, characterData: true });
 
 let down = null;
 const onDown = (e) => { down = [e.clientX, e.clientY]; };

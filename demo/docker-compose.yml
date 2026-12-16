@@ -1,0 +1,72 @@
+# Gói xem thử: TimescaleDB + Grafana + dữ liệu mẫu, không cần Kafka/Spark/Airflow. Cách dùng: demo/README.md
+name: busdelay-demo
+services:
+  # Chạy một lần: tải dữ liệu mẫu (kiểm tra mã SHA-256) và sinh mật khẩu riêng cho máy này
+  prepare:
+    image: busybox:1.36
+    command: [sh, /demo/prepare.sh]
+    volumes:
+      - ./:/demo:ro
+      - files:/files
+
+  db:
+    image: timescale/timescaledb:2.32.3-pg17
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_DB: busdelay
+      POSTGRES_PASSWORD_FILE: /files/postgres_password
+      TS_TUNE_MEMORY: 1GB
+      TS_TUNE_NUM_CPUS: "2"
+      TIMESCALEDB_TELEMETRY: "off"
+    volumes:
+      - files:/files:ro
+      - dbdata:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/90-busdelay.sh:ro
+      - ./demo.sql:/sql/demo.sql:ro
+      - ../infra/sql/busdelay_schema.sql:/sql/busdelay_schema.sql:ro
+      - ../infra/sql/dashboard.sql:/sql/dashboard.sql:ro
+    networks:
+      default:
+        aliases: [timescaledb.busdelay.svc]   # cùng tên như trong cụm, để dùng chung infra/grafana/datasource.yaml
+    healthcheck:
+      # demo.ready chỉ có khi nạp xong toàn bộ; -h: lúc đang nạp, Postgres chưa nghe cổng mạng
+      test: [CMD-SHELL, 'PGPASSWORD=$$(cat /files/postgres_password) psql -h 127.0.0.1 -U postgres -d busdelay -c "select 1 from demo.ready"']
+      interval: 5s
+      start_period: 15m
+    mem_limit: 1g
+
+  grafana:
+    image: grafana/grafana:13.2.8
+    depends_on:
+      db: {condition: service_healthy}
+    # plugin biểu đồ: tải một lần (cần mạng), giữ trong ổ grafana
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        P=/var/lib/grafana/plugins
+        [ -d $$P/volkovlabs-echarts-panel ] || grafana cli --pluginsDir $$P plugins install volkovlabs-echarts-panel 7.3.0
+        export GRAFANA_DB_PASSWORD="$$(cat /files/grafana_db_password)"
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /files/grafana_admin_password
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # xem không cần đăng nhập; cổng chỉ mở trên máy này
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"   # không tải các plugin mặc định không dùng tới
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/realtime.json
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 10s
+      GOMEMLIMIT: 800MiB
+    ports: ["127.0.0.1:${BUSDELAY_PORT:-3000}:3000"]
+    volumes:
+      - files:/files:ro
+      - grafana:/var/lib/grafana
+      - ../infra/grafana/datasource.yaml:/etc/grafana/provisioning/datasources/datasource.yaml:ro
+      - ../infra/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ../infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    mem_limit: 1g
+
+volumes: {files: {}, dbdata: {}, grafana: {}}
