@@ -26,7 +26,7 @@ spec:
         - {name: SPARK_EXECUTORS, value: "1"}
         - {name: SPARK_DRIVER_MEMORY, value: 1280m}   # heap; ngoài heap (metaspace, mã, luồng, Python) cần thêm ~0,8 GiB
         # Chạy suốt nhiều giờ: Spark mặc định nhớ 1.000 truy vấn gần nhất (kèm kế hoạch) cho trang theo dõi, heap phình dần tới trần và
-        # pod bị tắt sau ~25 phút (15/12). Chỉ giữ ít; MALLOC_ARENA_MAX=2 để ~450 luồng không chiếm thêm bộ nhớ ngoài heap.
+        # pod bị tắt sau ~25 phút. Chỉ giữ ít; MALLOC_ARENA_MAX=2 để ~450 luồng không chiếm thêm bộ nhớ ngoài heap.
         # Executor: 512m ngoài heap (mặc định của run.sh) không đủ khi chạy lâu, bị thay 2 lần trong 35 phút.
         - name: SPARK_EXTRA_CONF
           value: >-

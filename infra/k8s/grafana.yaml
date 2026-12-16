@@ -1,6 +1,6 @@
 # Grafana: dashboard của hệ thống. Nguồn dữ liệu và dashboard nạp sẵn từ ConfigMap (tạo bằng infra/grafana/deploy.sh).
 # Có ổ dữ liệu riêng: không có thì mỗi lần khởi động Grafana 13 chạy lại toàn bộ bước chuyển đổi database nội bộ (rất nặng).
-# Mở trên Windows: http://localhost:3000 (session.ps1 tự port-forward khi bật phiên).
+# Mở trên Windows: http://localhost:3000 (infra/bus.ps1 tự mở cổng khi bật Grafana).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: grafana-data, namespace: busdelay}
@@ -50,7 +50,7 @@ spec:
         - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}   # không tự tải plugin mặc định từ Internet lúc khởi động
         - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/realtime.json}
         - {name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL, value: 10s}
-        # dọn bộ nhớ sớm, trước khi chạm trần của pod (15/12)
+        # dọn bộ nhớ sớm, trước khi chạm trần của pod
         - {name: GOMEMLIMIT, value: 1000MiB}
         - {name: GOMAXPROCS, value: "4"}
         ports:
@@ -60,7 +60,7 @@ spec:
           periodSeconds: 10
         resources:
           requests: {cpu: 50m, memory: 256Mi}
-          # 1Gi không đủ (15/12): 2 trang dashboard mở cùng lúc, tự làm mới 10 giây, chạm trần thì Grafana dồn ~14 CPU dọn bộ nhớ và đơ hẳn.
+          # 1Gi không đủ: 2 trang dashboard mở cùng lúc, tự làm mới 10 giây, chạm trần thì Grafana dồn ~14 CPU dọn bộ nhớ và đơ hẳn.
           # Chặn CPU để nếu còn xảy ra cũng không kéo chậm cả máy.
           limits: {memory: 1536Mi, cpu: "4"}
         volumeMounts:

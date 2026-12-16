@@ -1,10 +1,9 @@
 #!/bin/sh
 # Chạy một job Spark batch một lần (driver là một Job Kubernetes), chờ xong rồi in log driver.
 # Dùng (trong WSL, từ thư mục repo): sh spark/submit.sh <tên_file.py> [tham số...]
-#   SPARK_EXECUTORS=2 sh spark/submit.sh smoke.py
 #   SPARK_DRIVER_MEMORY=1536m DRIVER_POD_LIMIT=2560Mi sh spark/submit.sh <job nặng>.py
-# Airflow sau này tạo pod driver theo cùng mẫu này.
-# Tuỳ chọn (luồng tính bù): MOUNT_BUSDATA=1 gắn D:\bus_data (chỉ đọc) vào /busdata; MOUNT_STATE=1 gắn ổ forwarder-state
+# Airflow tạo pod driver theo cùng mẫu này.
+# Tuỳ chọn (luồng tính bù): MOUNT_BUSDATA=1 gắn thư mục bus_data của bộ thu (chỉ đọc) vào /busdata; MOUNT_STATE=1 gắn ổ forwarder-state
 # vào /state; SPARK_MASTER=local[2] chạy trong pod; FOLLOW=1 hiện ngay các dòng "[tiến độ] / [cảnh báo] / [xong]"
 # của job (không giới hạn thời gian chờ), lỗi thì in cuối log.
 set -e

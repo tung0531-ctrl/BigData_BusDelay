@@ -7,7 +7,7 @@ Quy ước (ghi chú triển khai mục 9 và 10):
 - Dồn xe: điểm đo theo giãn cách (standard_type = Headway): giãn cách thực tế < 25% giãn cách theo lịch.
 - Thời tiết theo giờ: tuyết nếu snowfall > 0; mưa nếu precipitation >= 0,5 mm; còn lại khô ráo.
   Đây là mối liên quan, không chứng minh nguyên nhân.
-- Tác nhân thời tiết (quyết định 14/12, mỗi giờ có thể thuộc nhiều tác nhân): mưa >= 0,5 mm/giờ, tuyết > 0 cm/giờ,
+- Tác nhân thời tiết (mỗi giờ có thể thuộc nhiều tác nhân): mưa >= 0,5 mm/giờ, tuyết > 0 cm/giờ,
   nóng >= 30°C, lạnh <= -10°C, gió mạnh >= 40 km/h; không thuộc tác nhân nào = bình thường.
 Các ngưỡng do nhóm tự đặt, đổi ở đầu file.
 """

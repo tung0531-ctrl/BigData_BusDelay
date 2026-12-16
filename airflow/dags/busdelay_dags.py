@@ -4,7 +4,7 @@
 |----------------------|-------------|------|
 | gtfs_daily           | hằng ngày   | nạp phiên bản lịch chạy GTFS mới (job Spark gtfs_load.py; đã có thì bỏ qua) |
 | weather_hourly       | hằng giờ    | thời tiết Boston 2 ngày gần nhất từ Open-Meteo -> MinIO weather/hourly/ |
-| tu_full_daily        | hằng ngày   | chép bản TripUpdates đầy đủ từ D:\\bus_data lên MinIO raw/trip_updates_full/ |
+| tu_full_daily        | hằng ngày   | chép bản TripUpdates đầy đủ từ thư mục bộ thu lên MinIO raw/trip_updates_full/ |
 | history_monthly      | hằng tháng  | thời tiết lịch sử + lịch sử bus MBTA mọi năm từ 2020 (tự nhận năm mới; chỉ tải lại khi MBTA đổi file), rồi chạy phân tích |
 | analysis_weekly      | hằng tuần   | phân tích điểm nghẽn, dồn xe, thời tiết (history_analysis.py) -> bảng report_* |
 
@@ -66,7 +66,7 @@ def weather_hourly():
     fetch()
 
 
-@dag(schedule="@daily", description="Chép bản TripUpdates đầy đủ từ D:\\bus_data lên MinIO", **COMMON)
+@dag(schedule="@daily", description="Chép bản TripUpdates đầy đủ từ thư mục bộ thu lên MinIO", **COMMON)
 def tu_full_daily():
     mc_task("mirror_tu_full", ["mirror", "--overwrite", "/data/raw/trip_updates_full", "m/raw/trip_updates_full"],
             volumes=[k8s.V1Volume(name="data", host_path=k8s.V1HostPathVolumeSource(path="/bus_data", type="Directory"))],

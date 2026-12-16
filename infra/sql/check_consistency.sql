@@ -1,4 +1,4 @@
--- Kiểm tra chéo (15/12): tính lại ĐỘC LẬP từ các bảng gốc (vehicle_position, stop_passage, report_route_hour_year), không dùng
+-- Kiểm tra chéo: tính lại ĐỘC LẬP từ các bảng gốc (vehicle_position, stop_passage, report_route_hour_year), không dùng
 -- fleet_at / open_alerts_at, rồi so với những gì bản đồ, cảnh báo và biểu đồ cấu thành đang hiện. Chỉ đọc, không ghi gì.
 -- Chạy: sh infra/sql/check_consistency.sh [số giờ gần nhất có dữ liệu, mặc định 24]. Mọi dòng phải ra 0 ở cột "lech".
 \set QUIET on

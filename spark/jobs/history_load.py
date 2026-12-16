@@ -1,7 +1,7 @@
 """Nạp dữ liệu lịch sử giờ đến/đi của xe buýt MBTA (một năm) vào MinIO. Job Spark batch; Airflow chạy hằng tháng.
 Dùng: history_load.py all | <năm> [<năm> ...]
   all = mọi năm MBTA đã đăng trên ArcGIS từ 2020 (tìm theo tên "MBTA Bus Arrival Departure Times <năm>"), nên năm mới
-  tự được nạp khi MBTA đăng (quyết định 14/12: nạp đủ 2020–2026). Các năm nạp lần lượt trong một job (đỡ RAM).
+  tự được nạp khi MBTA đăng (nạp đủ 2020–2026). Các năm nạp lần lượt trong một job (đỡ RAM).
 
 - Bỏ qua nếu file trên ArcGIS chưa đổi so với lần nạp trước (so trường 'modified' của item).
 - Giữ ZIP gốc: s3a://history/zip/year=<năm>.zip ; CSV giải nén chỉ nằm tạm trong s3a://history/_staging/ rồi xóa.

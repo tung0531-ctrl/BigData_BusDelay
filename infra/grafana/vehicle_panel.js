@@ -1,4 +1,4 @@
-// Popup chi tiết xe trên bản đồ + ghim xe (15/12). Mã này chạy trong dải chú giải màu (panel Business Charts ngay trên bản đồ).
+// Popup chi tiết xe trên bản đồ + ghim xe. Mã này chạy trong dải chú giải màu (panel Business Charts ngay trên bản đồ).
 // - Trỏ vào xe: bảng nổi của Grafana, thêm dòng nhắc ở cuối. Bấm vào xe: đọc mã xe từ bảng nổi (dòng "Xe"), đóng nó, mở popup.
 //   Phụ thuộc cấu trúc bảng nổi của Grafana 13 (TIP bên dưới): nâng cấp Grafana thì thử lại hai thao tác này.
 // - Số liệu popup chỉ lấy khi mở xe hoặc bấm "Cập nhật" (load), nên đang đọc không bị đổi. Tự gọi /api/ds/query thay vì dùng query của

@@ -7,7 +7,7 @@ Mỗi dòng: {"fetched_at": epoch, "feed_ts": epoch, "entity": {...bản tin g�
 Cứ 5 phút ghi thêm một bản TripUpdates đầy đủ vào raw/trip_updates_full.
 Các file này là bản gốc để phát lại vào Kafka sau này.
 Mỗi khi MBTA phát hành lịch chạy (GTFS Static) mới, giữ một bản ZIP: <root>/gtfs/published=<thời điểm>.zip,
-để luồng tính bù (spark/jobs/catchup.py) dùng đúng lịch của từng ngày đã thu (quyết định 14/12).
+để luồng tính bù (spark/jobs/catchup.py) dùng đúng lịch của từng ngày đã thu.
 """
 import argparse
 import csv
@@ -291,7 +291,7 @@ def run(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--root", default=r"D:\bus_data", help="thư mục lưu dữ liệu")
+    p.add_argument("--root", required=True, help="thư mục lưu dữ liệu")
     p.add_argument("--interval", type=float, default=20, help="chu kỳ tải (giây)")
     p.add_argument("--full-every", type=float, default=300, help="chu kỳ lưu TripUpdates đầy đủ (giây)")
     p.add_argument("--min-free-gb", type=float, default=5, help="ngừng ghi khi ổ còn ít hơn (GB)")

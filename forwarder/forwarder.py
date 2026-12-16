@@ -1,4 +1,4 @@
-"""Forwarder: đọc file do bộ thu ghi và gửi vào Kafka. Chạy trong cụm, D:\\bus_data gắn vào /data (chỉ đọc).
+"""Forwarder: đọc file do bộ thu ghi và gửi vào Kafka. Chạy trong cụm, thư mục bus_data gắn vào /data (chỉ đọc).
 
 Mỗi vài giây quét raw/vehicle_positions và raw/trip_updates, gửi các khối gzip mới ghi xong.
 Vị trí đã gửi của từng file lưu ở <state>/offsets.json, nên khởi động lại không gửi lại từ đầu

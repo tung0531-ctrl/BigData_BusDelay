@@ -36,7 +36,7 @@ SELECT pg_temp.put('A1', 'a1', 'TR1', 0, 42.30, -71.10, 5, 1300), pg_temp.put('A
        pg_temp.put('L1', 'l1', 'TR4', -7, 42.37, -71.10, 4, 120);
 SELECT pg_temp.put('S1', 's1', 'TR3', m, 42.36 + m * 0.00001, -71.10, 7, CASE WHEN m = 0 THEN 100 END)
 FROM generate_series(-10, 0) m;
--- Quy tắc so sánh (15/12): K1 trễ 8 phút, hai xe kia sớm 10 phút -> chênh 18 phút nhưng chưa quá 10 phút: không báo;
+-- Quy tắc so sánh: K1 trễ 8 phút, hai xe kia sớm 10 phút -> chênh 18 phút nhưng chưa quá 10 phút: không báo;
 -- M1 một mình trên TR6 (có mức thường lệ 1 phút) -> so với thường lệ; N1 một mình trên TR7 (không có gì để so) -> không báo;
 -- P1, P2: chỉ 1 xe khác, tuyến không có số liệu các năm -> không báo; Q0 chưa qua trạm nào -> không tính vào TB của TR2
 SELECT pg_temp.put('K1', 'k1', 'TR9', 0, 42.50, -71.10, 5, 480), pg_temp.put('K2', 'k2', 'TR9', 0, 42.51, -71.10, 5, -600),

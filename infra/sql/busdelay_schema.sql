@@ -90,7 +90,7 @@ SELECT add_continuous_aggregate_policy('stop_arrival',
   start_offset => INTERVAL '3 days', end_offset => INTERVAL '5 minutes',
   schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE);
 
--- Giữ dữ liệu chi tiết 4 tuần (quyết định 13/12). Chính sách nén chưa đặt: chờ chốt mốc thời gian.
+-- Giữ dữ liệu chi tiết 4 tuần. Chính sách nén chưa đặt: chờ chốt mốc thời gian.
 SELECT add_retention_policy('vehicle_position', INTERVAL '4 weeks', if_not_exists => TRUE);
 SELECT add_retention_policy('delay_event', INTERVAL '4 weeks', if_not_exists => TRUE);
 
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS stg_vehicle_position (LIKE vehicle_position);
 CREATE TABLE IF NOT EXISTS stg_delay_event (LIKE delay_event);
 CREATE TABLE IF NOT EXISTS stg_route_delay_1m (LIKE route_delay_1m);
 
--- Độ trễ THỰC TẾ (quyết định 14/12): thời điểm xe thực sự qua trạm - giờ theo lịch, từ vị trí xe (Spark Streaming,
+-- Độ trễ THỰC TẾ: thời điểm xe thực sự qua trạm - giờ theo lịch, từ vị trí xe (Spark Streaming,
 -- delay_logic.stop_passages). Mỗi (chuyến, trạm, ngày) một dòng, giữ lần quan sát sớm nhất. Mọi số liệu độ trễ trên
 -- dashboard và cảnh báo dùng bảng này; delay_event (dự đoán) chỉ còn hiện trong khung thông tin khi trỏ chuột.
 CREATE TABLE IF NOT EXISTS stop_passage (
@@ -120,18 +120,18 @@ CREATE INDEX IF NOT EXISTS stop_passage_passed ON stop_passage (passed_ts DESC);
 CREATE INDEX IF NOT EXISTS stop_passage_vehicle ON stop_passage (vehicle_id, passed_ts DESC);  -- lịch sử hành trình một xe
 SELECT add_retention_policy('stop_passage', INTERVAL '4 weeks', if_not_exists => TRUE);
 CREATE TABLE IF NOT EXISTS stg_stop_passage (LIKE stop_passage);
--- first_sight (15/12): lần đầu thấy lại xe sau hơn 2 phút không có vị trí (bộ thu/stream bị ngắt, xe mới bật máy): trạm vừa qua
+-- first_sight: lần đầu thấy lại xe sau hơn 2 phút không có vị trí (bộ thu/stream bị ngắt, xe mới bật máy): trạm vừa qua
 -- có thể đã qua từ trước, không biết đúng lúc nào. Giữ dòng lại nhưng không dùng làm số đo. advance_ready() đánh dấu.
 ALTER TABLE stop_passage ADD COLUMN IF NOT EXISTS first_sight boolean NOT NULL DEFAULT false;
 
--- Mốc "dữ liệu đã đủ" (15/12), một dòng: mọi luồng ghi đều đã xử lý hết dữ liệu tới ready_ts và cảnh báo đã đánh giá tới đó.
+-- Mốc "dữ liệu đã đủ", một dòng: mọi luồng ghi đều đã xử lý hết dữ liệu tới ready_ts và cảnh báo đã đánh giá tới đó.
 -- Màn hình trực tiếp chỉ hiện tới mốc này (data_clock), nên lúc stream vừa bật và đang đuổi kịp không có số liệu nửa vời.
 CREATE TABLE IF NOT EXISTS stream_progress (id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1), ready_ts timestamptz, updated_at timestamptz);
 INSERT INTO stream_progress (ready_ts, updated_at) SELECT max(ts), now() FROM vehicle_position ON CONFLICT DO NOTHING;
 -- Tên trạm (GTFS stops), Spark Streaming ghi đè lúc khởi động
 CREATE TABLE IF NOT EXISTS gtfs_stop (stop_id text PRIMARY KEY, stop_name text);
 
--- ===================== CẢNH BÁO (quyết định 14/12) =====================
+-- ===================== CẢNH BÁO =====================
 -- Mức trễ thường lệ theo tuyến/loại ngày/giờ (giờ Boston), do Spark Batch (history_analysis.py) ghi đè từ dữ liệu lịch sử.
 CREATE TABLE IF NOT EXISTS report_route_hour (
   route_id text, day_type text, hour integer, n bigint, avg_delay_sec double precision);
@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS alert_candidate (
 --   quy tắc so sánh ghi ở đó. vehicle_late phải kéo dài liên tục 3 phút.
 --   stationary:     di chuyển < 50 m trong 10 phút, đang giữa hành trình.
 --   signal_lost:    không có vị trí mới > 5 phút khi đang giữa hành trình (vị trí cuối trong 60 phút qua) và còn hơn
---                   2 trạm tới bến cuối: xe hay ngừng gửi vị trí ở 1–2 trạm cuối khi kết thúc chuyến (quyết định 14/12).
+--                   2 trạm tới bến cuối: xe hay ngừng gửi vị trí ở 1–2 trạm cuối khi kết thúc chuyến.
 --   "Giữa hành trình" = không ở bến đầu (trạm 1), chưa tới bến cuối (trip_last_stop), chuyến đang có dự đoán.
 -- p_at: đánh giá tại thời điểm này (luồng tính bù chạy lại theo từng phút của khoảng đã qua); mặc định = thời điểm mới nhất mà
 -- cả vị trí xe lẫn lượt qua trạm đều đã ghi (hai luồng ghi riêng, luồng qua trạm có thể chậm hơn), chậm nhất 2 phút sau vị trí mới nhất.

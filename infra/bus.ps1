@@ -1,8 +1,8 @@
-﻿# Bật/tắt từng luồng của hệ thống BusDelay. Gõ được ở bất kỳ thư mục nào trong PowerShell:
-#   powershell -ExecutionPolicy Bypass -File "D:\Document_from_C\2026.1\BigData\BigData_BusDelay\infra\bus.ps1" <lệnh>
+﻿# Bật/tắt từng luồng của hệ thống BusDelay. Từ thư mục repo (ở thư mục khác thì ghi đường dẫn đầy đủ tới bus.ps1):
+#   powershell -ExecutionPolicy Bypass -File infra\bus.ps1 <lệnh>
 # Lệnh:
 #   status                    xem luồng nào đang bật, RAM đang dùng
-#   collector on | off        bộ thu dữ liệu MBTA về D:\bus_data (Task Scheduler, chạy trên Windows)
+#   collector on | off        bộ thu dữ liệu MBTA về thư mục bus_data (Task Scheduler, chạy trên Windows)
 #   stream on | off [-Force]  xử lý thời gian thực: Kafka, Kafka Connect, forwarder, Spark Streaming.
 #                             Trước khi mở: tự nạp lịch chạy mới và tính bù dữ liệu đã thu lúc stream tắt (như catchup);
 #                             lỗi thì không mở stream (-Force: vẫn mở)
@@ -14,8 +14,7 @@
 param(
     [Parameter(Position = 0)][ValidateSet('status', 'collector', 'stream', 'batch', 'grafana', 'catchup', 'off')][string]$What = 'status',
     [Parameter(Position = 1)][ValidateSet('on', 'off', '')][string]$Action = '',
-    [switch]$Force,
-    [ValidateSet('', 'realtime', 'batch')][string]$Preset = ''   # dùng bởi session.ps1
+    [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = 1
@@ -65,7 +64,7 @@ function Set-Flows([int]$s, [int]$b, [int]$g) {
     if ($b) { 'Airflow:  http://localhost:8080 (tài khoản admin, mật khẩu AIRFLOW_ADMIN_PASSWORD trong infra\secrets.local.env)' }
 }
 
-# Luồng tính bù (quyết định 14/12): nạp lịch chạy mới rồi tính bù phần dữ liệu bộ thu stream chưa xử lý; in tiến độ.
+# Luồng tính bù: nạp lịch chạy mới rồi tính bù phần dữ liệu bộ thu stream chưa xử lý; in tiến độ.
 function Invoke-Catchup {
     Start-KeepAlive   # bật WSL2 nếu đang tắt
     Invoke-Bus 'catchup' | ForEach-Object {
@@ -74,9 +73,6 @@ function Invoke-Catchup {
     }
     return ($LASTEXITCODE -eq 0)
 }
-
-if ($Preset -eq 'realtime') { return Set-Flows 1 0 1 }
-if ($Preset -eq 'batch') { return Set-Flows 0 1 1 }
 
 switch ($What) {
     'off' { return Stop-All }

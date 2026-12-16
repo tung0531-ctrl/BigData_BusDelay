@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cài toàn bộ phần chạy trong WSL: k3s, helm, mật khẩu, kho dữ liệu, Kafka, Spark, Airflow, Grafana. infra/setup.ps1 gọi script này.
 # Chạy lại nhiều lần không sao: cái gì có rồi thì bỏ qua hoặc cập nhật; mật khẩu và dữ liệu đã có được giữ nguyên.
-# Dùng (trong WSL, quyền root, từ thư mục repo): bash infra/setup.sh <thư mục dữ liệu của bộ thu, dạng /mnt/d/bus_data>
+# Dùng (trong WSL, quyền root, từ thư mục repo): bash infra/setup.sh <thư mục dữ liệu của bộ thu, dạng /mnt/<ổ>/bus_data>
 set -eo pipefail
 [ -d "${1:?thiếu thư mục dữ liệu của bộ thu}" ] || { echo "Không thấy thư mục $1"; exit 1; }
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml

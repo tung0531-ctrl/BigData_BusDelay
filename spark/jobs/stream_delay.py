@@ -3,7 +3,7 @@
 Bốn luồng ghi, mỗi lô ~20 giây:
 - vehicle_position: vị trí xe (bỏ trùng theo vehicle_id + ts).
 - stop_passage: thời điểm xe thực sự qua trạm và độ trễ THỰC TẾ (delay_logic.stop_passages); mọi số liệu độ trễ
-  trên dashboard và cảnh báo dùng bảng này (quyết định 14/12). Mỗi trạm giữ lần quan sát sớm nhất.
+  trên dashboard và cảnh báo dùng bảng này. Mỗi trạm giữ lần quan sát sớm nhất.
 - delay_event: độ trễ DỰ ĐOÁN tại trạm kế tiếp (chỉ hiện trong khung thông tin khi trỏ chuột) của các chuyến ĐANG CHẠY (bỏ trùng theo trip_id + ts).
 - route_delay_1m: mỗi phút, độ trễ mới nhất của từng chuyến đang chạy rồi gộp theo tuyến (có watermark).
 Chuyến đang chạy = có vị trí xe trên đúng chuyến đó quanh thời điểm bản tin (nối bán phần giữa hai luồng,

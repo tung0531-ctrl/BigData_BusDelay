@@ -3,7 +3,7 @@
 - Tải MBTA_GTFS.zip, đọc feed_info để lấy thời điểm phát hành của phiên bản.
 - Phiên bản đã có trong MinIO thì bỏ qua (chạy lại nhiều lần không sao).
 - Giữ ZIP gốc: s3a://gtfs/zip/published=<ts>.zip
-- `gtfs_load.py sync` (trước khi tính bù / bật stream): nạp thêm các ZIP bộ thu giữ ở D:\\bus_data\\gtfs (gắn vào /busdata),
+- `gtfs_load.py sync` (trước khi tính bù / bật stream): nạp thêm các ZIP bộ thu giữ ở bus_data/gtfs (gắn vào /busdata),
   rồi chỉ tải của MBTA khi ETag đổi; mất mạng thì cảnh báo và dùng bản đã có.
 - Các bảng cần dùng thành Parquet: s3a://gtfs/published=<ts>/<bảng>/
   stop_times có thêm arrival_sec, departure_sec (số giây kể từ nửa đêm ngày khai thác, có thể > 86400).
@@ -101,7 +101,7 @@ def download(etag=None):
 
 
 def sync(spark):
-    """Trước khi tính bù / bật stream (quyết định 14/12): nạp mọi ZIP lịch bộ thu đã giữ trên ổ D mà MinIO chưa có,
+    """Trước khi tính bù / bật stream: nạp mọi ZIP lịch bộ thu đã giữ mà MinIO chưa có,
     rồi hỏi MBTA có bản mới không (GET có điều kiện theo ETag lần trước). Mất mạng: cảnh báo, dùng bản đã có."""
     jvm = spark._jvm
     fs = jvm.org.apache.hadoop.fs.Path("s3a://gtfs/").getFileSystem(spark._jsc.hadoopConfiguration())
@@ -110,7 +110,7 @@ def sync(spark):
     for z in local:
         tag = os.path.basename(z)[len("published="):-len(".zip")]
         if not have(tag):
-            print(f"[tiến độ] Nạp lịch chạy {tag} (bộ thu đã giữ trên ổ D)")
+            print(f"[tiến độ] Nạp lịch chạy {tag} (bộ thu đã giữ)")
             load_zip(spark, z)
     etag_path = jvm.org.apache.hadoop.fs.Path("s3a://gtfs/zip/latest.etag")
     old = None
@@ -139,7 +139,7 @@ def main():
     spark = SparkSession.builder.getOrCreate()
     if sys.argv[1:] == ["sync"]:
         sync(spark)
-    else:  # job hằng ngày của Airflow: tải bản hiện tại của MBTA (Airflow không gắn ổ D)
+    else:  # job hằng ngày của Airflow: tải bản hiện tại của MBTA (Airflow không gắn thư mục bộ thu)
         zpath, _ = download()
         load_zip(spark, zpath)
     spark.stop()

@@ -1,4 +1,4 @@
--- Hàm dùng chung cho dashboard Grafana (quyết định 14/12, theo "Mô tả chức năng"). Áp dụng: sh infra/sql/apply.sh
+-- Hàm dùng chung cho dashboard Grafana. Áp dụng: sh infra/sql/apply.sh
 -- Bộ lọc nhận mảng text; phần tử '__all' = không lọc (Grafana gửi khi chọn "All").
 --
 -- Trạng thái xe: mức trễ (một trong early/on_time/late/severe/unknown) + 2 cờ (abnormal = trễ bất thường,
@@ -43,8 +43,8 @@ CREATE OR REPLACE FUNCTION live_label() RETURNS text LANGUAGE sql STABLE AS $$
     ELSE 'Không có dữ liệu mới · đủ tới ' || to_char(ready_ts AT TIME ZONE 'America/New_York', 'DD/MM HH24:MI') END
   FROM (SELECT max(ready_ts) AS ready_ts FROM stream_progress) x $$;
 
--- Cửa sổ quan sát: t1 = giờ đang xem, t0 = 0h của ngày đang xem (giờ Boston), cho mọi số "trong ngày" (sửa 15/12: trước đó phát
--- lại chỉ cộng từ mốc bắt đầu phát, nên vừa chọn mốc là bảng trống). Mốc kết thúc tới/vượt data_clock = xem trực tiếp
+-- Cửa sổ quan sát: t1 = giờ đang xem, t0 = 0h của ngày đang xem (giờ Boston), cho mọi số "trong ngày", kể cả khi phát lại.
+-- Mốc kết thúc tới/vượt data_clock = xem trực tiếp
 -- (t1 = data_clock); ngược lại = phát lại (t1 = t_to = giờ đang phát, play_clock). t_from (mốc bắt đầu phát) không còn dùng để tính.
 CREATE OR REPLACE FUNCTION view_window(t_from timestamptz, t_to timestamptz)
 RETURNS TABLE (live boolean, t0 timestamptz, t1 timestamptz) LANGUAGE sql STABLE AS $$
@@ -57,7 +57,7 @@ CREATE OR REPLACE FUNCTION day_end(at timestamptz) RETURNS timestamptz LANGUAGE 
   SELECT least(data_clock(), (date_trunc('day', at AT TIME ZONE 'America/New_York') + INTERVAL '1 day') AT TIME ZONE 'America/New_York'
                              - INTERVAL '1 microsecond') $$;
 
--- Giờ đang phát khi phát lại (quyết định 14/12 tối): p = mốc bắt đầu (epoch giây; 0 = xem trực tiếp), s = lúc bắt đầu
+-- Giờ đang phát khi phát lại: p = mốc bắt đầu (epoch giây; 0 = xem trực tiếp), s = lúc bắt đầu
 -- phát (epoch, biến ẩn Grafana tính khi tải trang/đổi mốc/đổi tốc độ), k = tốc độ. Đuổi kịp hiện tại thì thành trực tiếp.
 CREATE OR REPLACE FUNCTION play_clock(p bigint, s bigint, k integer) RETURNS timestamptz LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN p = 0 THEN now() ELSE least(now(), to_timestamp(p) + (now() - to_timestamp(s)) * k) END $$;
@@ -83,7 +83,7 @@ RETURNS TABLE (delay_sec integer, stop_id text, passed_ts timestamptz) LANGUAGE 
     AND s.scheduled_ts > at - INTERVAL '8 hours' AND NOT s.first_sight
   ORDER BY s.passed_ts DESC LIMIT 1 $$;
 
--- Trạng thái theo độ trễ thực tế; chuyến chưa qua trạm nào = Đúng giờ (quyết định 14/12: trục trặc đã có cảnh báo đứng
+-- Trạng thái theo độ trễ thực tế; chuyến chưa qua trạm nào = Đúng giờ (trục trặc đã có cảnh báo đứng
 -- yên/mất kết nối), trừ chuyến không có trong lịch đang dùng (vd chuyến tăng cường) = Không rõ.
 CREATE OR REPLACE FUNCTION passage_status(d integer, trip text) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN d IS NOT NULL THEN delay_status(d)
@@ -110,7 +110,7 @@ SELECT rt.route_id, rt.day_type, h AS hour,
 FROM rt CROSS JOIN generate_series(0, 23) h
 LEFT JOIN cell ON cell.route_id = rt.route_id AND cell.day_type = rt.day_type AND cell.hour = h;
 
--- ===== MỘT NGUỒN DUY NHẤT cho "xe nào đang chạy, trễ bao nhiêu, so với ai" tại thời điểm c (quyết định 15/12).
+-- ===== MỘT NGUỒN DUY NHẤT cho "xe nào đang chạy, trễ bao nhiêu, so với ai" tại thời điểm c.
 -- Cảnh báo (refresh_alerts), bản đồ, các bảng "Data cục bộ", bảng đối chiếu và biểu đồ cấu thành đều gọi fleet_at(c), nên
 -- cùng một thời điểm thì mọi chỗ ra cùng con số và tự kiểm tra chéo được.
 -- - Xe đang chạy: có vị trí trong 5 phút trước c (một xe một dòng, vị trí mới nhất).
@@ -203,8 +203,7 @@ $$;
 -- điểm (fleet_at): vị trí mới nhất trong 5 phút trước c; xe đang mất tín hiệu ở vị trí cuối đã biết. Cờ: open_alerts_at(c).
 -- note: câu so sánh với các xe cùng tuyến (compare_note) để kiểm tra chéo.
 -- Độ trễ/màu: THỰC TẾ (trip_passage). Dự đoán (delay_event) chỉ để hiện trạm kế tiếp + giờ dự kiến: bản tin mới nhất
--- trước thời điểm của vị trí xe, và chỉ khi trạm dự đoán chưa bị xe đi qua (trạm sắp tới: đang tới k -> k; đang đỗ k -> k+1;
--- sửa 15/12: trước đó hay hiện trạm xe đã qua và "0 phút").
+-- trước thời điểm của vị trí xe, và chỉ khi trạm dự đoán chưa bị xe đi qua (trạm sắp tới: đang tới k -> k; đang đỗ k -> k+1).
 DROP FUNCTION IF EXISTS map_flags(text, timestamptz, timestamptz, text[], text[], text[]);
 DROP FUNCTION IF EXISTS map_points(timestamptz, timestamptz, text[], text[], text[]);
 DROP FUNCTION IF EXISTS map_points_at(timestamptz, text[], text[], text[]);
@@ -309,7 +308,7 @@ CREATE OR REPLACE FUNCTION cmp_style(v numeric, base numeric) RETURNS text LANGU
   SELECT CASE WHEN v IS NULL OR base IS NULL OR v = base THEN '{}'
               WHEN v < base THEN '{"color": "#73BF69"}' ELSE '{"color": "#F2495C"}' END $$;
 
--- Ảnh chụp số xe theo trạng thái mỗi 5 phút (biểu đồ "Cấu thành tổng số xe", quyết định 15/12): cùng logic bản đồ
+-- Ảnh chụp số xe theo trạng thái mỗi 5 phút (biểu đồ "Cấu thành tổng số xe"): cùng logic bản đồ
 -- (map_points tại mốc m), mỗi xe một trạng thái theo ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > mức trễ; thêm số
 -- tuyến đang bất thường (status = 'route_abnormal'). refresh_alerts gọi mỗi khi qua mốc 5 phút (stream và luồng tính bù);
 -- tính lại một khoảng: SELECT record_status_snapshot(m) FROM generate_series(a, b, interval '5 minutes') m;
@@ -326,7 +325,7 @@ CREATE OR REPLACE FUNCTION record_status_snapshot(m timestamptz) RETURNS void LA
   HAVING EXISTS (SELECT 1 FROM vehicle_position p WHERE p.ts > m - INTERVAL '5 minutes' AND p.ts <= m);  -- không có dữ liệu: để trống
 $$;
 
--- Lịch sử hành trình một xe (khung "Chi tiết xe", 15/12): các trạm đã qua từ 0h của ngày đang xem tới giờ đang xem, mới nhất trước.
+-- Lịch sử hành trình một xe (khung "Chi tiết xe"): các trạm đã qua từ 0h của ngày đang xem tới giờ đang xem, mới nhất trước.
 -- Bến cuối: MBTA không bao giờ báo xe đã tới (đo 15/12: 0/5.159 chuyến), nên thêm một dòng ước tính từ tọa độ = lúc xe bắt đầu nằm
 -- trong 100 m quanh vị trí cuối cùng của chuyến, khi chuyến đã xong (xe sang chuyến khác, hoặc im lặng hơn 5 phút). Chỉ để xem.
 -- first_sight (lần đầu thấy lại xe sau khi mất dữ liệu): vẫn liệt kê nhưng không ghi độ trễ, vì không rõ xe qua trạm lúc nào.

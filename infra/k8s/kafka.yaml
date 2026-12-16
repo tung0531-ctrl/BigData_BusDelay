@@ -1,4 +1,4 @@
-# Kafka 3 node, chế độ KRaft gộp (mỗi node vừa broker vừa controller). Xem GHI_CHU_TRIEN_KHAI.md mục 5.
+# Kafka 3 node, chế độ KRaft gộp (mỗi node vừa broker vừa controller).
 # Áp dụng: kubectl apply -f infra/k8s/namespace.yaml -f infra/k8s/kafka.yaml
 apiVersion: v1
 kind: Service

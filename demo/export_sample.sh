@@ -38,7 +38,7 @@ export_all() {
   in_db pg_dump -U postgres -d busdelay --no-owner --no-acl -t 'public.report_*' \
     -T public.report_route_hour -T public.report_route_hour_year
 }
-# kubectl exec làm rơi phần đuôi mà vẫn báo thành công khi bên nhận đọc chậm (nối thẳng vào gzip: hỏng 3/4 lần, 16/12):
+# kubectl exec làm rơi phần đuôi mà vẫn báo thành công khi bên nhận đọc chậm (nối thẳng vào gzip: hỏng 3/4 lần):
 # ghi ra file trước, so số dòng với database, rồi mới nén
 export_all > "$SQL"
 missing=$(awk '/^COPY /{t=$2; n=0; f=1; next} f && $0=="\\."{print t, n; f=0; next} f{n++}

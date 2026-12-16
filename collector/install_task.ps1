@@ -1,6 +1,7 @@
 ﻿# Đăng ký bộ thu dữ liệu chạy nền mỗi khi đăng nhập Windows, rồi chạy ngay. Không cần quyền admin.
+# Dữ liệu mặc định nằm ở thư mục bus_data trên ổ chứa repo; đổi chỗ khác: -Root <thư mục>
 # Gỡ: Unregister-ScheduledTask -TaskName 'BusDelay Collector' -Confirm:$false
-param([string]$Root = 'D:\bus_data', [string]$TaskName = 'BusDelay Collector')
+param([string]$Root = (Join-Path (Split-Path $PSScriptRoot -Qualifier) '\bus_data'), [string]$TaskName = 'BusDelay Collector')
 $ErrorActionPreference = 'Stop'
 
 $python = (& py -c "import sys; print(sys.executable)").Trim()

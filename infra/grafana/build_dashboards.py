@@ -23,7 +23,7 @@ LEVEL_FIELD = {
         "4": {"text": "Không xác định", "color": "#8e8e8e", "index": 4}}}],
     "color": {"mode": "thresholds"},
 }
-# Các bảng "lúc này" (15/12): mọi bảng lấy từ fleet_at(c) / open_alerts_at(c) (infra/sql/dashboard.sql), cùng nguồn với bản đồ và
+# Các bảng "lúc này": mọi bảng lấy từ fleet_at(c) / open_alerts_at(c) (infra/sql/dashboard.sql), cùng nguồn với bản đồ và
 # cảnh báo; c = giờ đang xem = view_window(...).t1 (trực tiếp: bây giờ; phát lại: giờ đang phát). NOW_T nhận WIN ở dưới.
 NOW_T = "(select t1 from view_window(WIN_SQL))"
 ALERTS = [  # mã, nhãn, màu
@@ -75,9 +75,9 @@ def route_variable(name="route", label="Tuyến"):
             "definition": "tuyến có dữ liệu trong 7 ngày", "current": {"text": "1", "value": "1"}}
 
 
-# ---------- Dashboard 1: thời gian thực / xem lại (theo "Mô tả chức năng", 14/12) ----------
+# ---------- Dashboard 1: thời gian thực / xem lại ----------
 # Bộ lọc (biến Grafana) -> mảng SQL; "All" gửi '__all'. Hàm SQL trong infra/sql/dashboard.sql.
-# Phát lại (quyết định 14/12 tối): chọn mốc bắt đầu + tốc độ, giờ đang phát tự chạy tới hiện tại (play_clock trong SQL).
+# Phát lại: chọn mốc bắt đầu + tốc độ, giờ đang phát tự chạy tới hiện tại (play_clock trong SQL).
 # Không dùng khung chọn thời gian của Grafana nữa (ẩn đi).
 WIN = "to_timestamp(${play}), play_clock(${play}, ${t_start}, ${speed})"
 SINCE = "(case when ${play} = 0 then now() else to_timestamp(${play}) end)"  # đầu cửa sổ cho danh sách tuyến/xe
@@ -109,7 +109,7 @@ def variables():
     multi = {"type": "query", "datasource": DS, "multi": True, "includeAll": True, "allValue": "'__all'",
              "current": {"text": ["All"], "value": ["$__all"]}, "sort": 0}
     return [
-        # mốc phát lại (yêu cầu 15/12): 0h, 4h, 8h… giờ Boston trong 7 ngày qua, chỉ mốc có dữ liệu vị trí xe trong 4 tiếng
+        # mốc phát lại: 0h, 4h, 8h… giờ Boston trong 7 ngày qua, chỉ mốc có dữ liệu vị trí xe trong 4 tiếng
         # đó; mới nhất trước; giá trị = epoch giây, 0 = trực tiếp
         {"name": "play", "label": "Phát lại từ", "type": "query", "datasource": DS, "refresh": 1, "sort": 0,
          "definition": "Trực tiếp hoặc mốc 4 tiếng (giờ Boston) có dữ liệu, tối đa 7 ngày",
@@ -269,7 +269,7 @@ FLAG_SQL = """select lat as latitude, lon as longitude, vehicle_id as "Xe", rout
        detail as "Chi tiết" from map_flags('{k}', """ + F_SEL + ")"
 
 y_stats = 47
-# Nhóm "Data toàn cục" ngay dưới bản đồ (yêu cầu 15/12): biểu đồ theo thời gian phóng to bằng con lăn (zoom_chart).
+# Nhóm "Data toàn cục" ngay dưới bản đồ: biểu đồ theo thời gian phóng to bằng con lăn (zoom_chart).
 # Biểu đồ các tuyến đang chọn: 7 ngày = khoảng phát lại; toàn mạng và cảnh báo: toàn bộ dữ liệu.
 TREND_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
        max(delay_sec) / 60.0 as "Trễ lớn nhất (phút)", count(distinct trip_id) as "Số chuyến"
@@ -355,7 +355,7 @@ GLOBAL_NOTE = (" Con lăn để phóng to/thu nhỏ, kéo để dời, thanh tr�
 NET_SQL = """select time_bucket('5 minutes', passed_ts) as time, avg(delay_sec) / 60 as "Trễ TB (phút)",
        100.0 * avg((delay_sec > 300)::int) as "% lượt qua trạm trễ trên 5 phút"
 from stop_passage where not first_sight and passed_ts < time_bucket('5 minutes', data_clock()) group by 1 order by 1"""
-# Cấu thành tổng số xe (15/12): bảng status_snapshot (ảnh chụp mỗi 5 phút, record_status_snapshot trong dashboard.sql),
+# Cấu thành tổng số xe: bảng status_snapshot (ảnh chụp mỗi 5 phút, record_status_snapshot trong dashboard.sql),
 # mỗi xe một trạng thái theo ưu tiên Mất kết nối > Trễ bất thường > Đứng yên > mức trễ
 MIX = [("early", "#5794F2"), ("on_time", "#73BF69"), ("late", "#FF9830"), ("severe", "#F2495C"), ("abnormal", "#C4162A"),
        ("stationary", "#FADE2A"), ("lost", "#F2F2F2"), ("unknown", "#8E8E8E")]
@@ -510,7 +510,6 @@ realtime["timezone"] = "America/New_York"  # giờ Boston, khớp giờ trong c�
 # khung chọn thời gian của Grafana không dùng nữa (chọn mốc ở ô "Phát lại từ"; các biểu đồ tự phóng to bằng con lăn)
 realtime["timepicker"] = {"hidden": True, "refresh_intervals": ["10s", "30s", "1m"]}
 
-# ---------- Dashboard 2 cũ (phát lại hành trình): đã gộp vào chế độ "xem lại" của dashboard thời gian thực ----------
 # ---------- Dashboard: báo cáo định kỳ (bảng report_* do Spark Batch ghi; dữ liệu lịch sử MBTA 2025–2026) ----------
 def bars(pid, title, x, y, w, h, sql, xfield, unit="percent", desc=""):
     return panel(pid, "barchart", title, x, y, w, h, sql, desc=desc,
@@ -564,7 +563,7 @@ from report_weather_hour where day_type = 'ngày thường' group by hour order 
               "mưa: lượng mưa ≥ 0,5 mm/giờ; còn lại khô ráo. Chỉ là mối liên quan, không chứng minh thời tiết là nguyên nhân."),
 ]
 
-# Nhóm biểu đồ theo tác nhân thời tiết (bảng report_weather_month, Spark Batch; quyết định 14/12)
+# Nhóm biểu đồ theo tác nhân thời tiết (bảng report_weather_month, Spark Batch)
 FACTORS = [("Bình thường", "green"), ("Mưa", "blue"), ("Tuyết", "#e0e0e0"), ("Nóng", "orange"), ("Lạnh", "purple"),
            ("Gió mạnh", "yellow")]
 FACTOR_COLORS = [{"matcher": {"id": "byName", "options": f}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}

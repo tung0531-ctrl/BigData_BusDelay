@@ -1,6 +1,6 @@
 """Logic tính độ trễ, dùng chung cho job streaming và job test (chỉ dùng DataFrame API, không UDF).
 
-Độ trễ THỰC TẾ (quyết định 14/12, dùng cho mọi số liệu độ trễ): stop_passages
+Độ trễ THỰC TẾ (dùng cho mọi số liệu độ trễ): stop_passages
 - độ trễ = thời điểm xe thực sự qua trạm - giờ theo lịch của trạm đó; âm = sớm.
 - Lúc qua trạm, từ vị trí xe (~20 giây/lần): "STOPPED_AT k" -> đến trạm k; "đang tới trạm k" (IN_TRANSIT_TO/INCOMING_AT)
   -> trạm k-1 đã qua. Trạm đầu (k = 1) chỉ tính lúc rời bến (xe có thể đứng chờ ở bến đầu rất lâu), so với giờ đi
@@ -11,11 +11,11 @@
 - độ trễ = giờ dự đoán đến trạm kế tiếp - giờ theo lịch tại trạm đó.
 - Trạm kế tiếp: phần tử đầu tiên của stop_time_update có giờ dự đoán, không SKIPPED và giờ dự đoán (giờ đến, không có
   thì giờ đi) còn sau thời điểm bản tin. MBTA vẫn liệt kê trạm xe đang đỗ/vừa qua (giờ đến đã qua): bỏ, để "trạm kế
-  tiếp" là trạm xe sắp tới (sửa 15/12: trước đó 65% xe hiện trạm đang đỗ, 32% hiện "0 phút").
+  tiếp" là trạm xe sắp tới.
   Chỉ có giờ đi (trạm đầu tuyến) thì so với giờ đi theo lịch.
 - Ghép lịch theo trip_id + stop_sequence; ngày giờ đầy đủ = nửa đêm ngày khai thác (start_date, giờ Boston) + số giây.
 - Chuyến CANCELED / ADDED không có độ trễ.
-- Mức (quyết định 14/12): early < -300 giây (sớm trên 5 phút); on_time -300..300; late 300..600; severe > 600.
+- Mức: early < -300 giây (sớm trên 5 phút); on_time -300..300; late 300..600; severe > 600.
 """
 from datetime import datetime, timedelta, timezone
 

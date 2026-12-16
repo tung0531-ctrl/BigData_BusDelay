@@ -1,7 +1,7 @@
-"""Luồng tính bù (quyết định 14/12): xử lý dữ liệu bộ thu đã ghi trên ổ D trong lúc stream tắt. Chạy trước mỗi lần bật
+"""Luồng tính bù: xử lý dữ liệu bộ thu đã ghi trong lúc stream tắt. Chạy trước mỗi lần bật
 stream (bus.ps1 stream on) hoặc riêng (bus.ps1 catchup).
 
-- Phần cần tính = phần file trong D:\\bus_data\\raw (gắn vào /busdata) mà forwarder CHƯA gửi Kafka, theo vị trí trong
+- Phần cần tính = phần file trong bus_data/raw (gắn vào /busdata) mà forwarder CHƯA gửi Kafka, theo vị trí trong
   /state/offsets.json (ổ forwarder-state). Stream phải đang tắt: forwarder dùng chung file vị trí này và cả hai cùng
   ghi các bảng tạm stg_*.
 - Chia theo giờ dữ liệu, mỗi phần tối đa CHUNK_HOURS giờ: giải nén các khối gzip đã ghi xong ra đĩa tạm rồi Spark
