@@ -69,7 +69,7 @@ def weather_hourly():
 @dag(schedule="@daily", description="Chép bản TripUpdates đầy đủ từ D:\\bus_data lên MinIO", **COMMON)
 def tu_full_daily():
     mc_task("mirror_tu_full", ["mirror", "--overwrite", "/data/raw/trip_updates_full", "m/raw/trip_updates_full"],
-            volumes=[k8s.V1Volume(name="data", host_path=k8s.V1HostPathVolumeSource(path="/mnt/d/bus_data", type="Directory"))],
+            volumes=[k8s.V1Volume(name="data", host_path=k8s.V1HostPathVolumeSource(path="/bus_data", type="Directory"))],
             volume_mounts=[k8s.V1VolumeMount(name="data", mount_path="/data", read_only=True)])
 
 

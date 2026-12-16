@@ -15,7 +15,7 @@ if [ "${MOUNT_BUSDATA:-0}" = 1 ]; then
   MOUNTS="$MOUNTS
         - {name: busdata, mountPath: /busdata, readOnly: true}"
   VOLS="$VOLS
-      - {name: busdata, hostPath: {path: /mnt/d/bus_data, type: Directory}}"
+      - {name: busdata, hostPath: {path: /bus_data, type: Directory}}"
 fi
 if [ "${MOUNT_STATE:-0}" = 1 ]; then
   MOUNTS="$MOUNTS

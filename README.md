@@ -8,6 +8,16 @@ Kiến trúc: bộ thu dữ liệu → Kafka (3 node KRaft) → Spark Structured
 
 Xem dashboard với dữ liệu mẫu 13–14/12/2026, không cần dựng cả hệ thống: vào thư mục `demo`, chạy `docker compose up -d`, mở http://localhost:3000. Chi tiết: [demo/README.md](demo/README.md).
 
+## Cài bản đầy đủ (xem xe chạy trực tiếp)
+
+Cần Windows 10/11, 16 GB RAM, 40 GB ổ đĩa trống, WSL2 và Python. Tải repo về, mở PowerShell trong thư mục repo, chạy:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra\setup.ps1
+```
+
+Lệnh này kiểm tra máy (thiếu gì thì báo cách cài), tự dựng mọi thứ, sinh mật khẩu riêng, rồi bật xem trực tiếp ở http://localhost:3000. Lỗi giữa chừng thì chạy lại đúng lệnh đó. Chi tiết, cách tắt và gỡ: [infra/README.md](infra/README.md#cài-trên-máy-mới-bằng-một-lệnh).
+
 ## Trạng thái
 
 | Phần | Trạng thái |
@@ -34,7 +44,7 @@ Xem dashboard với dữ liệu mẫu 13–14/12/2026, không cần dựng cả 
 
 ## Mật khẩu
 
-Mọi mật khẩu nằm trong `infra/secrets.local.env`, file này **không có trong repo** (đã chặn bằng `.gitignore`). Máy mới thì tự tạo file đó với các khóa: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `POSTGRES_PASSWORD`, `BUSDELAY_DB_PASSWORD`, `AIRFLOW_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_FERNET_KEY` (32 byte, base64 urlsafe), `AIRFLOW_API_SECRET`, `AIRFLOW_JWT_SECRET`; rồi chạy `sh infra/k8s/secrets.sh`.
+Mọi mật khẩu nằm trong `infra/secrets.local.env`, file này **không có trong repo** (đã chặn bằng `.gitignore`). Máy mới: `infra/setup.ps1` tự sinh file này. Dựng tay thì tạo file với các khóa: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `POSTGRES_PASSWORD`, `BUSDELAY_DB_PASSWORD`, `AIRFLOW_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_DB_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_FERNET_KEY` (32 byte, base64 urlsafe), `AIRFLOW_API_SECRET`, `AIRFLOW_JWT_SECRET`; rồi chạy `sh infra/k8s/secrets.sh`.
 
 ## Bộ thu dữ liệu
 

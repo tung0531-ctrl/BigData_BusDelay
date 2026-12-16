@@ -19,14 +19,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = 1
-$distro = 'Ubuntu-24.04'
+$distro = if ((wsl.exe -l -q) -contains 'BusDelay') { 'BusDelay' } else { 'Ubuntu-24.04' }   # setup.ps1 cài vào BusDelay
 $task = 'BusDelay Collector'
 $pidFile = Join-Path $env:LOCALAPPDATA 'busdelay-keepalive.pid'
 $win = Split-Path $PSScriptRoot -Parent
 $repo = '/mnt/' + $win.Substring(0, 1).ToLower() + ($win.Substring(2) -replace '\\', '/')   # D:\a -> /mnt/d/a
 
 function Fail([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
-function Test-Wsl { [bool]((wsl.exe -l --running) -match $distro) }
+function Test-Wsl { (wsl.exe -l --running -q) -contains $distro }
 # WSL in ra UTF-8 (WSL_UTF8=1), nhưng PowerShell mặc định đọc output của chương trình theo bảng mã OEM (437) làm hỏng
 # chữ Việt ("tiến độ" -> "tiß║┐n ─æß╗Ö"): đọc theo UTF-8 trong lúc gọi rồi trả lại như cũ
 function Invoke-Bus([string]$cmd) {

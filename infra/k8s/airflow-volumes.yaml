@@ -1,4 +1,4 @@
-# Ổ dùng cho Airflow. Thư mục DAG của Airflow = thư mục airflow/dags trong repo trên ổ D (đi qua /mnt/d của WSL).
+# Ổ dùng cho Airflow. Thư mục DAG của Airflow = thư mục airflow/dags trong repo trên Windows (đi qua /mnt của WSL).
 # Sửa DAG trên Windows là Airflow thấy ngay, không cần đẩy lên GitHub hay đóng gói image.
 apiVersion: v1
 kind: PersistentVolume
@@ -9,7 +9,7 @@ spec:
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
   claimRef: {namespace: busdelay, name: airflow-dags}
-  hostPath: {path: /mnt/d/Document_from_C/2026.1/BigData/BigData_BusDelay/airflow/dags, type: Directory}
+  hostPath: {path: "REPO/airflow/dags", type: Directory}   # infra/airflow/install.sh thay REPO bằng đường dẫn repo trên máy
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

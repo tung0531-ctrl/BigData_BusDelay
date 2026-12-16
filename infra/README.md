@@ -2,7 +2,22 @@
 
 Cụm Kubernetes một node chạy trong WSL2 trên laptop Windows. Mọi dữ liệu nằm trên ổ D.
 
-## Dựng lại từ đầu
+## Cài trên máy mới bằng một lệnh
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infra\setup.ps1
+```
+
+- `setup.ps1` (Windows): kiểm tra máy, đặt RAM cho WSL2 nếu chưa có `.wslconfig`, tạo bản Ubuntu riêng tên `BusDelay` và thư mục `bus_data` trên ổ trống nhất, cài bộ thu dữ liệu, gọi `setup.sh`, rồi `bus.ps1 stream on`.
+- `setup.sh` (trong WSL): k3s, helm, mật khẩu, image, rồi gọi lần lượt các script ở các mục bên dưới. Chạy lại nhiều lần không sao.
+- Báo cáo các năm 2020–2026 lấy sẵn từ dữ liệu mẫu của gói xem thử, không phải tính lại.
+- Đừng chuyển thư mục repo sau khi cài: Airflow đọc DAG thẳng từ đó.
+- **Airflow trên máy mới:** `bus.ps1 batch on`, mở http://localhost:8080, tự bật các DAG muốn chạy (mặc định tạm dừng). `history_monthly` tải và xử lý dữ liệu từ năm 2020 nên rất nặng (~4,3 GB, khoảng một giờ); nạp xong nó mới chạy được `analysis_weekly`.
+- **Gỡ:** `bus.ps1 off`; `wsl --unregister BusDelay` (xóa cả dữ liệu trong cụm); `Unregister-ScheduledTask -TaskName 'BusDelay Collector'`; xóa thư mục `bus_data`.
+
+Đã thử (16/12/2026) `setup.sh` trên Ubuntu 24.04 trống, mạng riêng: cài 7 phút 20 giây (image Docker Hub chép sẵn), chạy lại lần hai không đổi mật khẩu, tính bù + bật stream 2 phút 35 giây, ~360 xe trên bản đồ chậm 67–90 giây, Airflow chạy được 2 DAG, khởi động lại máy vẫn còn dữ liệu. `setup.ps1` mới chạy thử phần kiểm tra và truyền tham số, **chưa chạy trọn trên một máy Windows khác**.
+
+## Dựng lại từ đầu (làm tay từng bước)
 
 1. Cài WSL2 (PowerShell **Run as administrator**, rồi khởi động lại máy):
    ```powershell

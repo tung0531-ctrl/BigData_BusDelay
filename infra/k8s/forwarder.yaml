@@ -1,4 +1,4 @@
-# Forwarder: đọc file của bộ thu (D:\bus_data, qua /mnt/d trong WSL) và gửi vào Kafka.
+# Forwarder: đọc file của bộ thu (/bus_data trong WSL: liên kết tới thư mục trên Windows, infra/setup.sh tạo) và gửi vào Kafka.
 # Code nằm trong ConfigMap forwarder-code; triển khai bằng forwarder/deploy.sh (tạo ConfigMap rồi apply file này).
 # Không đóng gói image riêng (không dùng Docker): initContainer cài confluent-kafka vào thư mục tạm của pod.
 apiVersion: v1
@@ -50,6 +50,6 @@ spec:
       - name: deps
         emptyDir: {}
       - name: data
-        hostPath: {path: /mnt/d/bus_data, type: Directory}
+        hostPath: {path: /bus_data, type: Directory}
       - name: state
         persistentVolumeClaim: {claimName: forwarder-state}
