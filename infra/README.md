@@ -226,7 +226,7 @@ Kết quả 14/12/2026 (~1,4 triệu bản tin):
 | Spark 2 executor | ~13.900 bản tin/giây (100 giây, +39%) | 4,5 GB |
 | Spark 3 executor | ~13.900 bản tin/giây (101 giây, không tăng) | 5,5 GB |
 
-Bão hòa từ 2 executor: mỗi topic chỉ có 3 partition và 8 nhân CPU dùng chung với Kafka, MinIO, TimescaleDB. Tải thật chỉ ~20–50 bản tin/giây, dư khoảng 200–500 lần.
+Bão hòa từ 2 executor: mỗi topic chỉ có 3 partition và 8 nhân CPU dùng chung với Kafka, MinIO, TimescaleDB. Tải thật giờ cao nhất 98 bản tin/giây. Có ghi database, cấu hình đang chạy theo kịp 1.500 bản tin/giây, dư khoảng 15 lần (`tests/README.md`).
 
 ## Dùng hằng ngày: bật/tắt từng luồng
 

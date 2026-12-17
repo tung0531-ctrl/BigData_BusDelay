@@ -65,7 +65,7 @@ spec:
         - {name: ivy, mountPath: /ivy}$MOUNTS
       volumes:
       - name: apps
-        configMap: {name: spark-apps}
+        configMap: {name: ${APPS_CM:-spark-apps}}   # tests/ dùng bản sao đã đổi sang database thử
       - name: ivy
         persistentVolumeClaim: {claimName: spark-ivy}$VOLS
 EOF
@@ -83,7 +83,7 @@ if [ "${FOLLOW:-0}" = 1 ]; then
   exit 1
 fi
 echo "Job $NAME đã tạo, chờ chạy xong..."
-for _ in $(seq 1 360); do
+for _ in $(seq 1 720); do   # tối đa 60 phút (phân tích 7 năm với 1 executor mất 33 phút)
   S=$(kubectl -n busdelay get job "$NAME" -o jsonpath='{.status.succeeded}{.status.failed}')
   [ -n "$S" ] && break; sleep 5
 done

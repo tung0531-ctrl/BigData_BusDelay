@@ -16,7 +16,7 @@ CREATE INDEX ON veh (trip_id);
 ANALYZE veh;
 CREATE TEMP TABLE dly AS
 SELECT v.m, v.vehicle_id, v.route_id, d.delay_sec FROM veh v LEFT JOIN (
-  SELECT v2.m, v2.vehicle_id, s.delay_sec, row_number() OVER (PARTITION BY v2.m, v2.vehicle_id ORDER BY s.passed_ts DESC) AS rn
+  SELECT v2.m, v2.vehicle_id, s.delay_sec, row_number() OVER (PARTITION BY v2.m, v2.vehicle_id ORDER BY s.passed_ts DESC, s.stop_sequence DESC) AS rn
   FROM veh v2 JOIN stop_passage s ON s.trip_id = v2.trip_id AND s.passed_ts <= v2.m AND s.passed_ts > v2.m - INTERVAL '3 hours'
        AND s.scheduled_ts > v2.m - INTERVAL '8 hours' AND NOT s.first_sight) d ON d.m = v.m AND d.vehicle_id = v.vehicle_id AND d.rn = 1;
 CREATE INDEX ON dly (m, route_id);

@@ -81,7 +81,7 @@ RETURNS TABLE (delay_sec integer, stop_id text, passed_ts timestamptz) LANGUAGE 
   SELECT s.delay_sec, s.stop_id, s.passed_ts FROM stop_passage s
   WHERE s.trip_id = trip AND s.passed_ts <= at AND s.passed_ts > at - INTERVAL '3 hours'
     AND s.scheduled_ts > at - INTERVAL '8 hours' AND NOT s.first_sight
-  ORDER BY s.passed_ts DESC LIMIT 1 $$;
+  ORDER BY s.passed_ts DESC, s.stop_sequence DESC LIMIT 1 $$;  -- một vị trí có thể cho thấy xe qua 2 trạm cùng lúc: lấy trạm sau
 
 -- Trạng thái theo độ trễ thực tế; chuyến chưa qua trạm nào = Đúng giờ (trục trặc đã có cảnh báo đứng
 -- yên/mất kết nối), trừ chuyến không có trong lịch đang dùng (vd chuyến tăng cường) = Không rõ.

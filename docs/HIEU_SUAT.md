@@ -2,14 +2,19 @@
 
 Ghi ngắn các lần tối ưu đáng kể, kèm số đo trước/sau, để dùng cho báo cáo dự án. Máy chạy: laptop 8 nhân / 16 GB RAM, cụm k3s một node trong WSL2 (trần 10 GB RAM). **Có thay đổi lớn về hiệu suất thì thêm một dòng vào mục 2.**
 
-## 1. Số liệu nền (đo 13–14/12/2026)
+## 1. Số liệu nền (đo 13–14/12/2026, bổ sung 17/12)
 
 | Thành phần | Số đo |
 |---|---|
-| Dữ liệu vào | ~410 xe buýt; ~20–50 bản tin/giây; bộ thu ghi ~0,2 GB/ngày (gzip) |
+| Dữ liệu vào | ~800 xe/ngày; ngày đủ 24 giờ (16/12): 5,6 triệu bản tin, 0,3 GB (gzip); trung bình 57, giờ cao nhất 98, phút cao nhất 129 bản tin/giây |
 | Kafka 3 node (KRaft) | 15.401 bản tin/giây (1 KB, acks=all, 3 bản sao); RAM ~1,3–1,4 GB tổng; tắt node leader khi đang gửi: nhận đủ 200/200 |
 | Spark Streaming (1 executor) | dữ liệu trong TimescaleDB chậm ~35 giây so với thực tế; xử lý dồn tồn ~30 lần thời gian thực (8 giờ dữ liệu trong 16,5 phút) |
 | Spark, thông lượng tối đa (`spark/bench.sh`) | 1 executor ~10.000 bản tin/giây; 2 executor ~13.900 (+39%); 3 executor ~13.900 (bão hòa: 3 partition/topic, 8 nhân dùng chung) |
+| Stream có ghi database (17/12, `tests/load.sh`) | cấu hình đang chạy (1 executor, trần 20.000/lô/topic) theo kịp 1.500 bản tin/giây, p95 31,8 giây; bỏ trần: 1 executor 2.000, 2 executor 8.000 bản tin/giây (p95 34,8 giây) |
+| Độ trễ đầu cuối (17/12) | tải về → bảng vị trí: p50 26,4, p95 28,0 giây; màn hình chậm p50 68,6, p95 92,0 giây |
+| Chịu lỗi (17/12, `tests/fault.sh`) | 9 ca trên cụm chính: tự phục hồi sau 52–201 giây, 33.038 vị trí + 99.586 dự đoán khớp từ file tới database, mất 0, trùng 0; ngắt điện 1/3 và 2/3 máy ảo: Kafka mất 0 bản tin, ngừng ghi 8 và 206 giây |
+| Dashboard nhiều người xem (17/12, `tests/dash.sh`) | 21 truy vấn/lượt: 1 kết nối 1,77 giây, 16 kết nối 4,64 giây (p95 6,06); ~30 người xem; chậm nhất là biểu đồ 7 ngày theo tuyến 1,18 giây |
+| Spark Batch, phân tích lịch sử (17/12, `tests/batch.sh`) | 1/2/4 executor: 1 năm 316/218/187 giây; 3 năm 928/485/360; 7 năm (92,4 triệu điểm đo) 1.986/1.234/825 giây |
 | RAM theo phiên (WSL2) | realtime ~6,7 GB; batch ~3,1 GB lúc rảnh (+2,5–4 GB khi chạy job Spark); off: trả hết cho Windows |
 | Bật phiên | realtime 35–55 giây; batch ~90 giây |
 | Độ chính xác | giờ theo lịch khớp MBTA V3 API 33/33 chuyến; độ trễ thực tế ước lượng lệch trung vị 10 giây so với lúc xe báo dừng tại trạm |
